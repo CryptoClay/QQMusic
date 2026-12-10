@@ -82,6 +82,9 @@ async def test_warm_budget_and_status(hub_env, monkeypatch):
     from app import listen, preparation
 
     preparation.reset()
+    listen._choices["missing-file"] = SimpleNamespace(kind="library", path=None)
+    assert preparation.status("missing-file")["stage"] == "error"
+    listen._choices.pop("missing-file")
     candidate = SimpleNamespace(duration_s=1, bitrate_kbps=1, provider="demo")
     choice = SimpleNamespace(kind="full", candidate=candidate, duration_s=1, local=None)
     calls = []

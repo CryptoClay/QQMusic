@@ -111,14 +111,20 @@ def status(ref: str) -> dict:
     c = listen._choices.get(ref)
     if ref in listen._inflight or c is None:
         return {"stage": "checking", "progress": None}
-    if c.kind == "library" or (c.local and c.local.is_file()):
+    if c.kind == "library":
+        if c.path is not None and c.path.is_file():
+            return {"stage": "ready", "progress": 1}
+        return {"stage": "error", "progress": None}
+    if c.local and c.local.is_file():
         return {"stage": "ready", "progress": 1}
     if ref in listen._fetching:
         return {"stage": "preparing", "progress": listen._local_progress.get(ref)}
     cp = listen._copies.get(ref)
     if cp:
         if cp.done:
-            return {"stage": "ready", "progress": 1}
+            if cp.have and cp.path.is_file():
+                return {"stage": "ready", "progress": 1}
+            return {"stage": "checking", "progress": None}
         if cp.failed and not isinstance(cp.failed, listen._DownloadRequired):
             return {"stage": "error", "progress": None}
         return {"stage": "preparing", "progress": min(0.99, cp.have / cp.size) if cp.size else None}

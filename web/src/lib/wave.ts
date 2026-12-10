@@ -50,6 +50,7 @@ const SESSION_KEY = 'qqmusic-wave-session:';
 let readinessTimer: number | undefined;
 let refillTimer: number | undefined;
 let checking: AbortController | undefined;
+let refilling: AbortController | undefined;
 let queueKey = '';
 const waveReadiness = new Map<string, WaveReadiness>();
 const unavailable = new Set<string>();
@@ -189,6 +190,8 @@ function resetReadiness() {
   window.clearTimeout(refillTimer);
   checking?.abort();
   checking = undefined;
+  refilling?.abort();
+  refilling = undefined;
   queueKey = '';
   waveReadiness.clear();
   unavailable.clear();
@@ -278,6 +281,10 @@ async function ask() {
     return;
   }
   s.busy = true;
+  window.clearTimeout(refillTimer);
+  const ctl = new AbortController();
+  refilling = ctl;
+  const timeout = window.setTimeout(() => ctl.abort(), 15000);
   const played = s.pending.splice(0);
   s.inFlight = played;
   persistWave();
@@ -288,7 +295,7 @@ async function ask() {
       ...st.queue.slice(Math.max(0, st.index - 31), st.index + 1).map((t) => t.ref),
       ...unavailable,
     ])];
-    const w = await api.waveNext(s.id, { played, queued, recent });
+    const w = await api.waveNext(s.id, { played, queued, recent }, ctl.signal);
     if (session !== s || getListenState().context !== s.context) return;
     remember(s, w);
     if (w.tracks.length) replaceUpcoming(w.tracks.map(listenTrack), readinessForQueue());
@@ -297,8 +304,13 @@ async function ask() {
     if (session !== s || getListenState().context !== s.context) return;
     if (e instanceof ApiError && e.status === 404) {
       end(); // the session is over (a day without it): the queue plays out
-    } else s.pending.unshift(...played); // offline: with the next call
+    } else {
+      s.pending.unshift(...played);
+      if (navigator.onLine && (ctl.signal.aborted || (e instanceof ApiError && e.status >= 500))) scheduleRefill(s);
+    }
   } finally {
+    window.clearTimeout(timeout);
+    if (refilling === ctl) refilling = undefined;
     s.inFlight = [];
     persistWave();
     s.busy = false;

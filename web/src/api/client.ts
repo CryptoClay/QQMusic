@@ -317,7 +317,8 @@ export const api = {
   smartAdd: (id: string, body: { ref?: string | null; nd_song_id?: string | null }) =>
     request<SmartAddOut>('POST', `/api/smart-shuffle/${encodeURIComponent(id)}/add`, { json: body }),
   waveStart: (body: WaveStartIn) => request<WaveOut>('POST', '/api/wave/start', { json: body }),
-  waveNext: (id: string, body: WaveNextIn) => request<WaveOut>('POST', `/api/wave/${encodeURIComponent(id)}/next`, { json: body }),
+  waveNext: (id: string, body: WaveNextIn, signal?: AbortSignal) =>
+    request<WaveOut>('POST', `/api/wave/${encodeURIComponent(id)}/next`, { json: body, signal }),
 
   // uploads
   uploads: (status = 'uploaded', signal?: AbortSignal) =>
