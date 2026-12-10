@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { api } from '../api/client';
 import type { AdminUserDetailOut } from '../api/types';
-import { ErrorState, Loading, PageHeader, SectionTitle, Segmented } from '../components/ui';
+import { ErrorState, Loading, PageHeader, Segmented } from '../components/ui';
 import { setQuery } from '../lib/insights';
 import { useRoute } from '../lib/router';
 import { ListeningTab } from './insights/Listening';
@@ -11,7 +11,7 @@ import { TasteTab } from './insights/Taste';
 import { downloadStatusLabel, fmtDate, fmtWhen } from '../lib/format';
 import { useAsync } from '../lib/hooks';
 import { useSession } from '../lib/session';
-import { lastActivity, Stat, UserBadges } from './Admin';
+import { lastActivity, UserBadges } from './Admin';
 
 const TABS = [
   { value: 'overview', label: 'Обзор' },
@@ -77,57 +77,72 @@ export function AdminUserPage({ id }: { id: number }) {
 
 function OverviewTab({ u }: { u: AdminUserDetailOut }) {
   return (
-    <>
-      <div data-reveal className="grid grid-cols-2 gap-2 px-4 min-[400px]:grid-cols-3">
-        <Stat value={String(u.downloads_done)} label="скачано" />
-        <Stat value={String(u.tracks_added)} label="в библиотеке" />
-        <Stat value={String(u.uploads)} label="своих файлов" />
-        <Stat value={u.starred_songs == null ? '—' : String(u.starred_songs)} label="♥ понравилось" />
-        <Stat value={u.playlists == null ? '—' : String(u.playlists)} label="плейлистов" />
-        {u.downloads_active > 0
-          ? <Stat value={String(u.downloads_active)} label={u.downloads_failed ? `качается, ${u.downloads_failed} с ошибкой` : 'качается'} />
-          : <Stat value={String(u.downloads_failed)} label="не скачалось" />}
-      </div>
-
-      {u.recent_downloads.length > 0 && (
-        <>
-          <SectionTitle>Последние загрузки</SectionTitle>
-          <ul data-reveal className="qq-account-panel mx-4 overflow-hidden text-sm">
+    <div className="grid items-start gap-4 px-4 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
+      <section data-reveal className="qq-account-panel min-w-0 overflow-hidden" aria-labelledby="account-downloads">
+        <h2 id="account-downloads" className="px-4 pb-2 pt-4 font-semibold">Последние загрузки</h2>
+        <dl className="grid grid-cols-3 divide-x divide-line border-b border-line px-2 py-3">
+          <ActivityCount label="Скачано" value={u.downloads_done} />
+          <ActivityCount label="В очереди" value={u.downloads_active} />
+          <ActivityCount label="С ошибкой" value={u.downloads_failed} warning={u.downloads_failed > 0} />
+        </dl>
+        {u.recent_downloads.length ? (
+          <ul className="text-sm">
             {u.recent_downloads.map((d, i) => (
               <li key={i} className="flex min-h-12 items-center gap-3 border-b border-line/60 px-4 py-2 last:border-0">
                 <span className="min-w-0 flex-1">
                   <span className="block truncate">{d.title || '—'}</span>
                   <span className="block truncate text-xs text-muted">
-                    {d.artist} · {fmtWhen(d.created_at)}
+                    {[d.artist, fmtWhen(d.created_at)].filter(Boolean).join(' · ')}
                   </span>
                 </span>
-                <span className="shrink-0 text-xs text-muted">{downloadStatusLabel(d.status)}</span>
+                <span className="max-w-[35%] text-right text-xs text-muted">{downloadStatusLabel(d.status)}</span>
               </li>
             ))}
           </ul>
-        </>
-      )}
+        ) : <p className="px-4 py-3 text-sm text-muted">Загрузок пока нет.</p>}
+      </section>
 
-      <SectionTitle>Аккаунт</SectionTitle>
-      <dl data-reveal className="qq-account-panel mx-4 overflow-hidden text-sm">
-        <Row k="Роль" v={u.is_admin ? 'Администратор' : 'Пользователь'} />
-        <Row k="Приглашение" v={u.invite_note ?? (u.email ? 'нет, по почте' : '—')} />
-        {u.email && <Row k="Почта" v={u.email} />}
-        <Row k="Аккаунт в Хабе с" v={fmtDate(u.created_at)} />
-        <Row k="Последний раз в Хабе" v={fmtWhen(u.last_seen_at) || '—'} />
-        <Row k="Последний раз в плеере" v={fmtWhen(u.player_seen_at) || '—'} />
-        <Row k="Google" v={u.google_email || 'не привязан'} />
-      </dl>
+      <div className="space-y-4">
+        <section data-reveal className="qq-account-panel min-w-0 overflow-hidden" aria-labelledby="account-details">
+          <h2 id="account-details" className="border-b border-line px-4 py-3 font-semibold">Аккаунт</h2>
+          <dl className="text-sm">
+            <Row k="Роль" v={u.is_admin ? 'Администратор' : 'Пользователь'} />
+            <Row k="Приглашение" v={u.invite_note ?? (u.email ? 'нет, по почте' : '—')} />
+            {u.email && <Row k="Почта" v={u.email} />}
+            <Row k="Дата регистрации" v={fmtDate(u.created_at) || '—'} />
+            <Row k="Последний визит" v={fmtWhen(u.last_seen_at) || '—'} />
+            <Row k="Последний раз в плеере" v={fmtWhen(u.player_seen_at) || '—'} />
+            <Row k="Google" v={u.google_email || 'не привязан'} />
+          </dl>
+        </section>
+        <section data-reveal className="qq-account-panel min-w-0 overflow-hidden" aria-labelledby="account-music">
+          <h2 id="account-music" className="border-b border-line px-4 py-3 font-semibold">Музыка</h2>
+          <dl className="text-sm">
+            <Row k="Добавлено в библиотеку" v={u.tracks_added} />
+            <Row k="Загружено своих файлов" v={u.uploads} />
+            <Row k="Понравилось" v={u.starred_songs ?? '—'} />
+            <Row k="Плейлисты" v={u.playlists ?? '—'} />
+          </dl>
+        </section>
+      </div>
+    </div>
+  );
+}
 
-    </>
+function ActivityCount({ label, value, warning }: { label: string; value: number; warning?: boolean }) {
+  return (
+    <div className="min-w-0 px-2">
+      <dt className="text-xs text-muted">{label}</dt>
+      <dd className={`mt-1 text-lg font-bold tabular-nums ${warning ? 'text-warn' : ''}`}>{value}</dd>
+    </div>
   );
 }
 
 function Row({ k, v }: { k: string; v: ReactNode }) {
   return (
     <div className="flex min-h-11 items-center gap-3 border-b border-line/60 px-4 py-2 last:border-0">
-      <dt className="flex-1 text-muted">{k}</dt>
-      <dd className="min-w-0 truncate text-right">{v}</dd>
+      <dt className="min-w-0 flex-1 text-muted">{k}</dt>
+      <dd className="max-w-[58%] break-words text-right [overflow-wrap:anywhere]">{v}</dd>
     </div>
   );
 }

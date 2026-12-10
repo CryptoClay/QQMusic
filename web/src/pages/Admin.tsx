@@ -214,15 +214,6 @@ function UserRow({ u }: { u: AdminUserOut }) {
     : <div className="qq-account-grid">{body}</div>;
 }
 
-export function Stat({ value, label }: { value: string; label: string }) {
-  return (
-    <div className="min-w-0 rounded-lg bg-raised px-1 py-2">
-      <div className="truncate font-semibold">{value}</div>
-      <div className="truncate text-[11px] text-muted">{label}</div>
-    </div>
-  );
-}
-
 function CreateInviteSheet({ open, onClose, onCreated }: { open: boolean; onClose: () => void; onCreated: (inv: InviteOut) => void }) {
   const [note, setNote] = useState('');
   const [days, setDays] = useState('7');
