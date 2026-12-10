@@ -66,11 +66,12 @@ SOUND_WEIGHT = 1.0  # × (closeness to the session's likes − to its skips)
 QUEUED_BONUS = 0.3  # a track the client has queued already is not swapped for a hair better one
 SESSION_RADIO = "session_radio"
 ARTIST_SONGS = "artist_songs"
+LIBRARY_START = "library_start"
 ARTIST_SONGS_MAX = 60  # the seed artist's library songs put in the pool
 ARTIST_ALBUMS_MAX = 30  # ... read from this many of their albums
 SESSION_WEIGHTS = {"seed": 10.0, SESSION_RADIO: 1.2, ARTIST_SONGS: 1.2}
 TITLES = {"seed": "С чего началась волна", SESSION_RADIO: "Похоже на понравившееся",
-          ARTIST_SONGS: "Песни исполнителя"}
+          ARTIST_SONGS: "Песни исполнителя", LIBRARY_START: "Из общей библиотеки"}
 IDLE = timedelta(hours=24)  # a session not asked for this long is over
 KEEP = timedelta(days=7)  # ... and this long: its state is cleared to a summary (`CLEARED_KEYS`), the row stays
 CLEARED_KEYS = ("version", "taste_model", "gens", "started", "started_familiar", "skips", "seeds_used", "downloads")
@@ -952,6 +953,40 @@ async def clear_old(s: AsyncSession, now: datetime | None = None) -> int:
     return len(rows)
 
 
+async def _library_start(profile: Profile) -> list[CatalogTrack]:
+    """Starts a wave from indexed local files when there is no usable taste seed."""
+    from app.library.importer import library_abs
+
+    cfg = get_settings().cfg.mixes
+    async with session_scope() as s:
+        rows = (await s.scalars(select(Track).where(Track.nd_song_id.is_not(None))
+                                .order_by(func.random()).limit(6 * POOL_LOW))).all()
+
+    def available() -> list[CatalogTrack]:
+        tracks: list[CatalogTrack] = []
+        seen: set[str] = set()
+        for row in rows:
+            path = library_abs(row.path)
+            try:
+                if not path.is_file() or not path.stat().st_size:
+                    continue
+            except OSError:
+                continue
+            # Use the exact local song even when several files share a catalog match.
+            ref = f"nd:{row.nd_song_id}"
+            track = library_track(row).model_copy(update={"ref": ref, "source": "nd", "id": row.nd_song_id})
+            candidate = build.Cand(track=track, nd_song_id=row.nd_song_id, library_track_id=row.id)
+            fp = fp_of(candidate)
+            if fp not in seen and build.keep(candidate, profile, cfg):
+                tracks.append(track)
+                seen.add(fp)
+                if len(tracks) >= 2 * POOL_LOW:
+                    break
+        return tracks
+
+    return await asyncio.to_thread(available)
+
+
 async def start(user: User, seed: dict[str, Any] | None, mode: str | None, *, origin: str | None = None,
                 client: str | None = None, restart_of: str | None = None,
                 request: dict[str, Any] | None = None) -> Batch:
@@ -970,14 +1005,17 @@ async def start(user: User, seed: dict[str, Any] | None, mode: str | None, *, or
         from app.mixes.taste_select import prepare
         await prepare(profile)
     seeds: list[TasteTrack] = []
+    starter: list[CatalogTrack] = []
     if seed_track is None and seed_artist is None:
         if isinstance(profile, V2Profile):
             from app.mixes.taste_select import seeds as select_seeds
             seeds = await select_seeds(profile, cfg.seeds)
         else:
             seeds = profile.seeds(cfg.seeds) or await build.cold_seeds(profile, cfg.seeds)
-        if profile.empty or not seeds:
-            raise WaveError(409, "Волне не от чего оттолкнуться: послушайте что-нибудь или выберите исполнителей")
+        if not seeds:
+            starter = await _library_start(profile)
+            if not starter:
+                raise WaveError(409, "В библиотеке пока нет подходящих треков. Добавьте музыку или выберите исполнителей.")
     sid = uuid.uuid4().hex[:16]
     rt = Runtime(user_id=user.id, mode=mode, state=State(taste_model=cfg.taste_model), profile=profile)
     rt.state.seeds_used = [t.key for t in seeds]
@@ -1002,8 +1040,11 @@ async def start(user: User, seed: dict[str, Any] | None, mode: str | None, *, or
                 first.score = build.score(first, weights(), profile)
         if first is not None:
             rt.state.heard.add(fp_of(first))  # the radios' copies of the seed stay out
-        await _gather(sid, rt, list(generators(profile, seed_track, seed_artist, seeds).items()),
-                      lambda: len(rt.state.pool) >= 4 * BATCH)
+        if starter:
+            await absorb(rt, [build.GenResult(LIBRARY_START, tracks=starter)])
+        else:
+            await _gather(sid, rt, list(generators(profile, seed_track, seed_artist, seeds).items()),
+                          lambda: len(rt.state.pool) >= 4 * BATCH)
         tracks = await _hand_out(sid, rt, set(), first)
         pending = bool(rt.tasks)
     return Batch(sid, title_of(seed_json), mode, seed_json, tracks, pending)

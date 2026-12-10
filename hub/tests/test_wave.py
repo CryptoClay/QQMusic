@@ -21,7 +21,7 @@ from app.catalog.models import CatalogTrack
 from app.mixes import build, wave
 from app.mixes.taste import Profile, artist_key
 from tests.support import FakeDeezer, app_client
-from tests.test_mixes import ND, add_user, history, user_id
+from tests.test_mixes import ND, add_track, add_user, history, user_id
 
 NOW = datetime(2026, 10, 23, 12, 0)
 
@@ -265,6 +265,25 @@ async def test_nothing_to_start_from(env) -> None:
     r = await env["client"].post("/api/wave/start", json={})
 
     assert r.status_code == 409, r.text
+    assert "Добавьте музыку или выберите исполнителей" in r.json()["detail"]
+
+
+@pytest.mark.parametrize("model", ["v1", "v2"])
+async def test_new_listener_starts_from_playable_library_files(env, monkeypatch, model) -> None:
+    from app.config import get_settings
+
+    cfg = get_settings()
+    monkeypatch.setattr(cfg.cfg.mixes, "taste_model", model)
+    await add_track(1, music=cfg.library_dir.parent, deezer=True)
+    await add_track(2)  # indexed, but the file is absent
+    c = env["client"]
+    r = await c.post("/api/wave/start", json={})
+    assert r.status_code == 200, r.text
+    batch = r.json()
+    assert [(t["ref"], t["generator"]) for t in batch["tracks"]] == [("nd:nd1", "library_start")]
+    assert batch["tracks"][0]["owned"]
+    audio = await c.get("/api/listen/stream", params={"ref": "nd:nd1", "full": 1})
+    assert audio.status_code == 200 and audio.content == b"mp3"
 
 
 async def test_a_wave_hands_out_five_and_learns_from_what_was_played(env, monkeypatch) -> None:

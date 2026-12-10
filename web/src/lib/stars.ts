@@ -1,5 +1,5 @@
 import { useEffect, useSyncExternalStore } from 'react';
-import { api } from '../api/client';
+import { api, withRequestTimeout } from '../api/client';
 import type { FavoriteSubject, FavoriteTarget, FavoriteType } from '../api/types';
 import { typedFavoritesSupported } from './capabilities';
 import { hubEvents } from './events';
@@ -60,7 +60,7 @@ export function refreshStars(force = false): Promise<void> {
   if (!force && Date.now() - loadedAt < REFRESH_MS) return Promise.resolve();
   const generation = epoch;
   const acknowledgedBeforeRequest = acknowledged;
-  loading = api.starred(AbortSignal.timeout(10_000)).then((r) => {
+  loading = withRequestTimeout(10_000, api.starred).then((r) => {
     if (generation !== epoch) return;
     const next = new Map<string, boolean>();
     for (const [type, ids] of [['track', r.song_ids], ['album', r.album_ids], ['artist', r.artist_ids ?? []]] as const) {
@@ -136,18 +136,21 @@ export async function toggleLike(t: LikeTarget): Promise<void> {
     emit();
     const target = apiTarget(t);
     const context = routeContext();
-    const signal = AbortSignal.timeout(15_000);
+    const star = (body: Parameters<typeof api.star>[0]) => withRequestTimeout(15_000, (signal) => api.star(body, signal));
     if (typed) {
-      const result = await api.star({ targets: [target], unstar: !liked, event_id: operation.eventId, ts: operation.ts, client: 'pwa', context }, signal);
+      const result = await star({ targets: [target], unstar: !liked, event_id: operation.eventId, ts: operation.ts, client: 'pwa', context });
       if (!result.event_ids?.[0]) throw new Error('Хаб не подтвердил изменение отметки');
       if (generation !== epoch) return;
       local.set(key, { liked, aliases: keys, eventId: result.event_ids[0], acknowledgedAt: ++acknowledged });
       // Same journal id and target: the wave/batch delivery is a duplicate, not another like.
       if (typeOf(t) === 'track') playEvent(liked ? 'like' : 'unlike', target, { event_id: result.event_ids[0], ts: operation.ts, context });
     } else {
-      if (target.nd_song_id) await api.star({ song_ids: [target.nd_song_id], unstar: !liked }, signal);
-      else if (!liked && t.ref) await api.star({ refs: [t.ref], unstar: true }, signal);
-      else if (t.ref) await api.download({ track_refs: [t.ref], star: true }, signal);
+      if (target.nd_song_id) await star({ song_ids: [target.nd_song_id], unstar: !liked });
+      else if (!liked && t.ref) await star({ refs: [t.ref], unstar: true });
+      else if (t.ref) {
+        const ref = t.ref;
+        await withRequestTimeout(15_000, (signal) => api.download({ track_refs: [ref], star: true }, signal));
+      }
       if (generation !== epoch) return;
       playEvent(liked ? 'like' : 'unlike', target, { event_id: operation.eventId, ts: operation.ts, context });
     }

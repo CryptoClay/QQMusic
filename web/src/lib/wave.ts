@@ -1,13 +1,13 @@
 import { clientStorage } from './storage';
 import { uniqueWaveTracks, type WaveReadiness } from './waveQueue';
 import { useSyncExternalStore } from 'react';
-import { ApiError, api, errorMessage, request } from '../api/client';
+import { ApiError, api, request } from '../api/client';
 import type { PlayEventIn, WaveOrigin, WaveOut, WaveSeedIn, WaveTrackOut } from '../api/types';
 import { EMBEDDED } from './embedded';
 import { getListenState, listenAll, replaceUpcoming, subscribeListening, type ListenTrack } from './listen';
 import { canPlayAll, canPlayWave, playWave } from './player';
 import { onPlayEvent } from './plays';
-import { toastError } from './ui';
+import { toast, toastError } from './ui';
 import { musicSettings, type RadioMode } from './music';
 
 /** «Моя волна» (MIXES.md 7): an endless stream the Hub picks for the user, 5 tracks at a time
@@ -159,7 +159,7 @@ export async function startWave(seed: WaveSeedIn | null | undefined, origin: Wav
   try {
     const w = await api.waveStart({ seed: seed ?? null, mode, origin, client: EMBEDDED ? 'pwa-app' : 'pwa' });
     if (!w.tracks.length) {
-      toastError('Волна пока пустая: попробуйте чуть позже');
+      toast('Волна пока пустая. Попробуйте чуть позже.', 'error');
       return false;
     }
     if (canPlayWave()) {
@@ -177,7 +177,7 @@ export async function startWave(seed: WaveSeedIn | null | undefined, origin: Wav
     watchUpcoming();
     return true;
   } catch (e) {
-    toastError(errorMessage(e));
+    toastError(e);
     return false;
   } finally {
     starting = null;

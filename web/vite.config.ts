@@ -31,7 +31,7 @@ export default defineConfig(({ command, mode }) => ({
   build: {
     outDir,
     emptyOutDir: true,
-    target: 'es2022',
+    target: ['es2022', 'safari15'],
     assetsDir: 'assets',
   },
   server: {

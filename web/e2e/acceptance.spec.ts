@@ -117,3 +117,35 @@ test('wave replaces a failed source before the next button requests audio', asyn
   expect(streamRefs).not.toContain('nd:missing');
   expect(errors).toEqual([]);
 });
+
+
+test('favorites and audio work without AbortSignal.timeout', async ({page}) => {
+  await page.addInitScript(() => Object.defineProperty(AbortSignal, 'timeout', {value: undefined, configurable: true}));
+  await audioProbe(page);
+  const errors = await login(page);
+  const favorites = page.waitForResponse(response => response.url().endsWith('/api/nd/liked'));
+  await page.goto('/#/liked');
+  await expect(page.getByRole('heading', {name:'Понравившиеся', exact:true})).toBeVisible();
+  expect((await favorites).ok()).toBeTruthy();
+  await playlist(page);
+  await page.getByRole('button', {name:'Слушать', exact:true}).first().click();
+  await expect.poll(async () => (await audioState(page))?.time ?? 0).toBeGreaterThan(0.5);
+  expect(errors).toEqual([]);
+});
+
+test('settings navigate without the router hash and keep keyboard controls accessible', async ({page}) => {
+  const errors = await login(page);
+  await page.goto('/#/more');
+  const nav = page.getByRole('navigation', {name:'Разделы настроек'});
+  const control = page.getByRole('switch', {name:'Подготовка следующих треков'});
+  await expect(control).toBeChecked();
+  await control.press('Space');
+  await expect(control).not.toBeChecked();
+  await nav.getByRole('button', {name:'Устройства', exact:true}).click();
+  await expect(page.getByRole('heading', {name:'Устройства и уведомления', exact:true})).toBeFocused();
+  expect(new URL(page.url()).hash).toBe('#/more');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+    await page.evaluate(() => document.documentElement.clientWidth + 1),
+  );
+  expect(errors).toEqual([]);
+});

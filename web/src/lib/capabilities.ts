@@ -1,3 +1,4 @@
+import { withRequestTimeout } from '../api/client';
 import type { HealthOut, PlayEventIn } from '../api/types';
 
 let supported = false;
@@ -12,7 +13,7 @@ export async function typedFavoritesSupported(): Promise<boolean | null> {
   checking = (async () => {
     let result: boolean | null = null;
     try {
-      const r = await fetch('/healthz', { cache: 'no-store', signal: AbortSignal.timeout(5000) });
+      const r = await withRequestTimeout(5000, (signal) => fetch('/healthz', { cache: 'no-store', signal }));
       if (!r.ok) throw new Error('health');
       const caps = ((await r.json()) as HealthOut).capabilities ?? [];
       supported = caps.includes('typed_favorites_v1');

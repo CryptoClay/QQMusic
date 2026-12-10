@@ -128,6 +128,17 @@ interface RequestOpts {
   signal?: AbortSignal;
 }
 
+/** Works on WebKit versions without AbortSignal.timeout and releases completed timers. */
+export async function withRequestTimeout<T>(ms: number, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), ms);
+  try {
+    return await run(controller.signal);
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 export async function request<T>(method: string, path: string, opts: RequestOpts = {}): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json' };
   let body: BodyInit | undefined;
