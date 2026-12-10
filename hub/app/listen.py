@@ -94,6 +94,7 @@ COPY_CHUNK = 64 * 1024  # what a stream reads from a server copy at once
 COPY_RESUMES = 4  # a dropped upstream connection is resumed this many times in a row (with no progress between)
 # A request this far past what a server copy has waits for it; a seek farther ahead goes to the upstream itself
 SEEK_WAIT_BYTES = 2 * 2**20
+SEEK_COPY_WAIT_S = 0.35
 CALM_RECHECK_S = 1.0  # a copy loaded ahead that waits looks again this often whether it still has to
 
 Kind = Literal["full", "preview", "library"]
@@ -1160,6 +1161,21 @@ async def _from_copy(c: Choice, cp: _Copy, range_header: str | None, *, foregrou
     first, last = rng or (0, cp.size - 1)
     if first > cp.have + SEEK_WAIT_BYTES:
         return None
+    if foreground and 0 < first >= cp.have and not cp.settled():
+        try:
+            await asyncio.wait_for(cp.until(lambda: cp.have > first or cp.settled()), SEEK_COPY_WAIT_S)
+        except TimeoutError:
+            # A seek should not sit behind a slow sequential download. Keep using the copy
+            # if the provider cannot serve this exact range from the same file.
+            try:
+                resp, src = await open_stream(replace(c, alternates=[]), f"bytes={first}-{last}")
+            except (ListenError, httpx.HTTPError):
+                pass
+            else:
+                if (_same_file(c.candidate, cp.cand) and resp.status_code == 206
+                        and resp.headers.get("content-range") == f"bytes {first}-{last}/{cp.size}"):
+                    return _upstream_media(c, resp, src)
+                await resp.aclose()
     headers = {"content-length": str(last - first + 1)}
     if rng:
         headers["content-range"] = f"bytes {first}-{last}/{cp.size}"

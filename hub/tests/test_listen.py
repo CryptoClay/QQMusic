@@ -435,6 +435,28 @@ async def test_seek_far_past_the_server_copy_goes_to_the_source(env, monkeypatch
     gate.set()
 
 
+async def test_seek_near_a_stalled_copy_opens_exact_upstream_range(env, monkeypatch):
+    from app import listen
+
+    c, hm, mock = env["client"], env["hm"], env["mock"]
+    monkeypatch.setattr(listen, "SEEK_COPY_WAIT_S", 0.01)
+    gate = asyncio.Event()
+    seen: list[str] = []
+
+    def cdn(req: httpx.Request) -> httpx.Response:
+        seen.append(req.headers["range"])
+        return partway(req, 1000, gate=gate) if req.headers["range"] == "bytes=0-" else ranged(req)
+
+    mock.route(host="slow.test").mock(side_effect=cdn)
+    hm.cands = [cand("1", "https://slow.test/a.mp3")]
+    url = (await c.get("/api/listen", params={"ref": "dz:100"})).json()["stream_url"]
+    r = await c.get(url, headers={"Range": "bytes=2000-2009"})
+    assert r.status_code == 206 and r.content == AUDIO[2000:2010]
+    assert r.headers["content-range"] == f"bytes 2000-2009/{len(AUDIO)}"
+    assert seen == ["bytes=0-", "bytes=2000-2009"]  # not waiting for the copy to get there
+    gate.set()
+
+
 async def test_deezer_preview_when_no_source_has_it(env):
     c = env["client"]
     r = await c.get("/api/listen", params={"ref": "dz:100"})
