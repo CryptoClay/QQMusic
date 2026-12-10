@@ -573,14 +573,15 @@ def value(c: build.Cand, st: State, vectors: dict[str, list[float]], pos: list[f
 
 def pick(st: State, p: Profile, mode: str, vectors: dict[str, list[float]], n: int = BATCH,
          queued: set[str] = frozenset(), first: build.Cand | None = None,
-         values: dict[str, float] | None = None) -> list[build.Cand]:
+         values: dict[str, float] | None = None, recent_refs: frozenset[str] = frozenset()) -> list[build.Cand]:
     """The next `n`: the best by `value` keeping the mode's familiar share, an artist at most once in `ARTIST_GAP`
     tracks (counting the played ones; the artist of a wave by an artist — once in `SEED_ARTIST_GAP`); with nothing else left, the gap gives way (never the same artist twice in a
     row). «Не нравится» set since the candidate came in drops it. `queued` — refs the client has ahead already.
     `values` gets the `value` of every candidate ranked, by ref (the analytics of `wave_items`)."""
     pos = _weighted_center(st.positive_weights, vectors) if st.taste_model == "v2" else _center(st.pos, vectors)
     neg = None if st.taste_model == "v2" else _center(st.neg, vectors)
-    pool = [c for c in [*st.out.values(), *st.pool.values()] if c is not first and not _disliked(c, p)]
+    pool = [c for c in [*st.out.values(), *st.pool.values()]
+            if c is not first and c.track.ref not in recent_refs and not _disliked(c, p)]
     vals = {id(c): value(c, st, vectors, pos, neg, c.track.ref in queued) for c in pool}
     if values is not None:
         values.update((c.track.ref, vals[id(c)]) for c in pool)
@@ -1008,7 +1009,9 @@ async def start(user: User, seed: dict[str, Any] | None, mode: str | None, *, or
     return Batch(sid, title_of(seed_json), mode, seed_json, tracks, pending)
 
 
-async def next_batch(user: User, sid: str, played: list[Any], queued: list[str]) -> Batch:
+async def next_batch(
+    user: User, sid: str, played: list[Any], queued: list[str], *, recent: list[str] | None = None,
+) -> Batch:
     rt = await _runtime(sid, user)
     if not rt.state.pool and rt.tasks:  # nothing to pick from yet: the sources still answer (outside the lock)
         await asyncio.wait(set(rt.tasks), timeout=get_settings().wave_wait_s)
@@ -1026,14 +1029,18 @@ async def next_batch(user: User, sid: str, played: list[Any], queued: list[str])
         await _profile(rt, user)  # Must follow the event transaction, including external state changes.
         await learn(sid, rt, events)
         st = rt.state
-        if len(st.pool) < POOL_LOW:
+        excluded = frozenset(recent or ())
+        if sum(ref not in excluded for ref in st.pool) < POOL_LOW:
             _refill(sid, rt)
-        tracks = await _hand_out(sid, rt, {q for q in queued if q in st.out})
+        tracks = await _hand_out(sid, rt, {q for q in queued if q in st.out}, recent_refs=excluded)
         pending = bool(rt.tasks)
     return Batch(sid, title_of(seed_json), rt.mode, seed_json, tracks, pending, recorded)
 
 
-async def _hand_out(sid: str, rt: Runtime, queued: set[str], first: build.Cand | None = None) -> list[build.Cand]:
+async def _hand_out(
+    sid: str, rt: Runtime, queued: set[str], first: build.Cand | None = None, *,
+    recent_refs: frozenset[str] = frozenset(),
+) -> list[build.Cand]:
     """Picks the next batch; it becomes the client's queue (the rest of the old one goes back to the pool). Their
     files are picked by the Hub now."""
     from app import listen
@@ -1048,7 +1055,8 @@ async def _hand_out(sid: str, rt: Runtime, queued: set[str], first: build.Cand |
                     del pool[ref]
         _session_weights(st, rt.profile)
     values: dict[str, float] = {}
-    tracks = pick(st, rt.profile, rt.mode, await _vectors(rt), queued=queued, first=first, values=values)
+    tracks = pick(st, rt.profile, rt.mode, await _vectors(rt), queued=queued, first=first, values=values,
+                  recent_refs=recent_refs)
     for ref in list(st.out):
         st.pool[ref] = st.out.pop(ref)
     for c in tracks:

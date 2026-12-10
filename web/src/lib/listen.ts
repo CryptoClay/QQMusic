@@ -1,8 +1,9 @@
 import { reorderQueue } from './playerActions';
 import { recoveryDelay, playbackError } from './playbackRecovery';
+import { uniqueWaveTracks } from './waveQueue';
 import { clientStorage, tabStorage } from './storage';
 import { useSyncExternalStore } from 'react';
-import { api, errorMessage, isAbort, listenPreviewUrl, listenStreamUrl, request } from '../api/client';
+import { ApiError, api, errorMessage, isAbort, listenPreviewUrl, listenStreamUrl, request } from '../api/client';
 import type { LaunchOrigin, ListenOut } from '../api/types';
 import { startDownload } from './actions';
 import { hubEvents } from './events';
@@ -162,7 +163,7 @@ let audio: HTMLAudioElement | null = null;
 export const listenAudio = (): HTMLAudioElement | null => audio;
 let pendingSeek = 0;
 let resolving: AbortController | null = null;
-let prefetching: { ref: string; ctl: AbortController } | null = null;
+let prepareTimer: number | undefined;
 /** Seconds into a track after which ⏮ restarts it instead of going to the previous one. */
 const RESTART_AFTER_S = 3;
 /** Left after this share of a track: it counts as played to the end (`finish`), earlier — `skip`. */
@@ -349,7 +350,8 @@ function el(): HTMLAudioElement {
   a.addEventListener('play', () => { stopPreview(); pauseNative(); });
   a.addEventListener('playing', () => {
     if (audio !== a) return;
-    window.clearTimeout(recoveryTimer); recoveryTimer = undefined; resumeOnConnection = false; lastAudioProgress = Date.now();
+    cancelRecovery();
+    lastAudioProgress = Date.now();
     if (fadingTail && fadeTimer === undefined) {
       const seconds = Math.max(0, Math.min(musicSettings().crossfade_s, fadingTail.duration - fadingTail.currentTime || 0));
       fadeLevel(fadingTail, 0, seconds);
@@ -391,7 +393,10 @@ function el(): HTMLAudioElement {
   a.addEventListener('error', () => {
     if (audio !== a) return;
     finishFade();
-    if (a.getAttribute('src') && state.phase !== 'paused') recoverStream(a, a.error?.code ?? 2);
+    if (!a.getAttribute('src') || state.phase === 'paused' || state.phase === 'error') return;
+    const code = a.error?.code ?? 2;
+    if (code === 4) void diagnoseStream(a);
+    else recoverStream(a, code);
   });
   // the app's player started: one player on screen, so this one closes (the app shows its own again)
   window.addEventListener(NATIVE_PLAYING_EVENT, stopListening);
@@ -409,16 +414,21 @@ function play(a: HTMLAudioElement) {
   if (playbackGate && !playbackGate()) return;
   resumeEffects();
   // NotAllowedError (no user gesture): wait for the play button; AbortError: a newer track or a pause won.
+  const source = a.src;
   a.play().catch((e: unknown) => {
+    if (audio !== a || a.src !== source) return;
     if ((e as Error)?.name === 'NotAllowedError') { finishFade(); set({ phase: 'paused' }); }
   });
 }
 
+let streamDiagnosis: AbortController | undefined;
 let recoveryTimer: number | undefined;
 let recoveryAttempts = 0;
 let resumeOnConnection = false;
 let lastAudioProgress = Date.now();
 function cancelRecovery() {
+  streamDiagnosis?.abort();
+  streamDiagnosis = undefined;
   window.clearTimeout(recoveryTimer);
   recoveryTimer = undefined;
   resumeOnConnection = false;
@@ -431,7 +441,40 @@ function reopenStream(a: HTMLAudioElement) {
   play(a);
   set({ phase: 'loading', error: null });
 }
-function recoverStream(a: HTMLAudioElement, code = 2) {
+// Media elements report both HTTP failures and unsupported audio as error 4.
+// Check the same stream with a one-byte range before deciding whether to retry.
+async function diagnoseStream(a: HTMLAudioElement) {
+  if (streamDiagnosis || recoveryTimer !== undefined) return;
+  if (!navigator.onLine) { recoverStream(a, 2); return; }
+  const ctl = new AbortController();
+  streamDiagnosis = ctl;
+  const timeout = window.setTimeout(() => ctl.abort(), 12000);
+  set({ phase: 'loading', error: null });
+  lastAudioProgress = Date.now();
+  let code = 4;
+  let detail: string | undefined;
+  try {
+    const response = await fetch(a.src, {
+      headers: { Range: 'bytes=0-0', 'X-QQMusic-Prefetch': '1' },
+      cache: 'no-store', credentials: 'same-origin', signal: ctl.signal,
+    });
+    if (response.status === 408 || response.status === 429 || response.status >= 500) code = 2;
+    if (!response.ok) {
+      const body = await response.json().catch(() => null);
+      detail = typeof body?.detail === 'string' ? body.detail : `Сервер не отдал аудио (HTTP ${response.status}).`;
+    }
+    // Cancel even when the upstream answers 200 and ignores Range.
+    else void response.body?.cancel().catch(() => {});
+  } catch {
+    code = 2;
+  } finally {
+    window.clearTimeout(timeout);
+  }
+  if (streamDiagnosis !== ctl) return;
+  streamDiagnosis = undefined;
+  recoverStream(a, code, detail);
+}
+function recoverStream(a: HTMLAudioElement, code = 2, detail?: string) {
   if (audio !== a || !state.track || recoveryTimer !== undefined) return;
   finishFade();
   if (played?.started) { accrue(played); played.anchor = null; checkpoint(); }
@@ -447,7 +490,7 @@ function recoverStream(a: HTMLAudioElement, code = 2) {
     recoveryTimer = window.setTimeout(() => { recoveryTimer = undefined; reopenStream(a); }, delay);
   } else {
     reportEnd(false, true);
-    set({ phase: 'error', error: playbackError(code, true) });
+    set({ phase: 'error', error: detail || playbackError(code, true) });
   }
 }
 window.addEventListener('online', () => {
@@ -457,7 +500,7 @@ window.addEventListener('online', () => {
   }
 });
 window.setInterval(() => {
-  if (audio && state.track && state.phase === 'loading' && Date.now() - lastAudioProgress > 35000) {
+  if (audio && state.track && (state.phase === 'loading' || state.phase === 'resolving') && Date.now() - lastAudioProgress > 35000) {
     lastAudioProgress = Date.now();
     recoverStream(audio);
   }
@@ -492,18 +535,19 @@ function start(queue: readonly ListenTrack[], index: number, auto = false, posit
   if (autoplay) play(a);
   else a.load();
   mediaSession(track);
-  // the prefetch of this very track (it was next) is the request to wait for: don't abort it
-  if (prefetching?.ref !== track.ref) prefetching?.ctl.abort();
-  prefetching = null;
+  prefetchNext();
   api.listen(track.ref, ctl.signal).then(
     (info) => {
       if (resolving !== ctl) return;
       set({ info, duration: info.kind === 'preview' ? (info.duration_s ?? 30) : state.duration });
       reportStart();
-      prefetchNext();
     },
     (e: unknown) => {
       if (isAbort(e) || resolving !== ctl) return;
+      // The audio may already be playing: metadata and media are independent requests.
+      if (state.phase === 'playing' || streamDiagnosis || recoveryTimer !== undefined ||
+        (e instanceof ApiError && (e.status === 0 || e.status === 408 || e.status === 429 || e.status >= 500))) return;
+      cancelRecovery();
       if (auto && hasNext(state)) return void start(state.queue, state.index + 1, true);
       if (!navigator.onLine) { if (state.phase !== 'paused') recoverStream(a); a.pause(); return; }
       set({ phase: 'error', error: errorMessage(e) });
@@ -531,16 +575,15 @@ function prefetchNext() {
   const connection = (navigator as Navigator & {connection?: {saveData?: boolean; effectiveType?: string}}).connection;
   const enabled = (() => { try { return clientStorage.getItem('qqmusic-warm') !== 'off'; } catch { return true; } })();
   const warm = enabled && !connection?.saveData && !['2g','slow-2g'].includes(connection?.effectiveType ?? '');
-  const refs = warm ? state.queue.slice(state.index + 1, state.index + 3).map((track) => track.ref) : [];
-  void request('POST','/api/listen/prepare',{json:{refs}}).catch(()=>{});
-  const nextTrack = state.queue[state.index + 1] ?? (state.repeat === 'all' && !onWave() ? state.queue[0] : undefined);
-  if (!nextTrack || prefetching?.ref === nextTrack.ref) return;
-  prefetching?.ctl.abort();
-  const ctl = new AbortController();
-  prefetching = { ref: nextTrack.ref, ctl };
-  api.listen(nextTrack.ref, ctl.signal).catch(() => {
-    /* the track itself will show the error when it is reached */
-  });
+  const upcoming = state.queue.slice(state.index + 1, state.index + 3);
+  if (!upcoming.length && state.repeat === 'all' && !onWave() && state.queue.length > 1) upcoming.push(state.queue[0]);
+  const refs = warm ? upcoming.map((track) => track.ref) : [];
+  const current = state.track?.ref;
+  window.clearTimeout(prepareTimer);
+  // Fast skips should move the window once, and keep the warm copy now being played.
+  prepareTimer = window.setTimeout(() => {
+    void request('POST', '/api/listen/prepare', { json: { refs, current } }).catch(() => {});
+  }, 180);
 }
 
 // --- tracks on screen -------------------------------------------------------------------------------------
@@ -747,7 +790,12 @@ export function restoreListening(account: number | null) {
       ? { id: saved.launch.id, origin: typeof saved.launch.origin === 'string' ? saved.launch.origin : null }
       : newLaunch(saved.context);
     set({ shuffle: saved.shuffle === true, smart: saved.smart === true, repeat: saved.repeat === 'all' || saved.repeat === 'one' ? saved.repeat : 'off' });
-    start(saved.queue, saved.index, false, saved.position, saved.autoplay === true);
+    const current = saved.queue[saved.index];
+    const history = listContext.startsWith('wave:')
+      ? [...uniqueWaveTracks(saved.queue.slice(0, saved.index), [current]), current] : saved.queue.slice(0, saved.index + 1);
+    const upcoming = listContext.startsWith('wave:') ? uniqueWaveTracks(saved.queue.slice(saved.index + 1), history)
+      : saved.queue.slice(saved.index + 1);
+    start([...history, ...upcoming], history.length - 1, false, saved.position, saved.autoplay === true);
     smartHooks?.restored();
   } catch { /* Ignore an incomplete or obsolete snapshot. */ }
 }
@@ -934,7 +982,13 @@ export function extendQueue(list: readonly ListenTrack[]) {
 export function replaceUpcoming(list: readonly ListenTrack[]) {
   if (!state.track) return;
   const ended = state.phase === 'ended';
-  set({ queue: [...state.queue.slice(0, state.index + 1), ...list] });
+  const history = state.queue.slice(0, state.index + 1);
+  if (onWave()) {
+    const upcoming = uniqueWaveTracks([...list, ...state.queue.slice(state.index + 1)], history);
+    set({ queue: [...history, ...upcoming.slice(0, Math.max(list.length, state.queue.length - history.length))] });
+  } else {
+    set({ queue: [...history, ...list] });
+  }
   if (ended && hasNext(state)) start(state.queue, state.index + 1, true);
   else if (state.phase !== 'error') prefetchNext();
 }
@@ -1010,8 +1064,7 @@ export function stopListening() {
   reportEnd();
   resolving?.abort();
   resolving = null;
-  prefetching?.ctl.abort();
-  prefetching = null;
+  window.clearTimeout(prepareTimer);
   pendingSeek = 0;
   if (audio) {
     audio.pause();

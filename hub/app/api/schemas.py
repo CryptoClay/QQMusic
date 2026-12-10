@@ -974,6 +974,7 @@ class WaveStartIn(BaseModel):
 
 
 class WaveNextIn(BaseModel):
+    recent: list[str] = Field(default_factory=list, max_length=50)
     # the events since the previous call (`PlayEventIn` each, validated one by one); stored with context wave:<id>
     played: list[Any] = Field(default_factory=list, max_length=500)
     # refs (as `tracks[].ref`) of the wave's tracks the client still has ahead, not started: the answer replaces them

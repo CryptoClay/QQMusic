@@ -18,6 +18,7 @@ router = APIRouter(prefix="/api/listen", tags=["listen"])
 
 
 class PrepareIn(BaseModel):
+    current: str | None = Field(default=None, max_length=500)
     refs: list[str] = Field(default_factory=list, max_length=2)
 
 
@@ -30,7 +31,7 @@ async def preparation_status(ref: str, user: User = Depends(current_user)):
 @router.post("/prepare")
 async def prepare(body: PrepareIn, user: User = Depends(current_user)):
     from app.preparation import prepare
-    return {"queued": prepare(user.id, body.refs)}
+    return {"queued": prepare(user.id, body.refs, current=body.current)}
 
 
 async def _choose(ref: str, *, full_only: bool = False, user: User | None = None, background: bool = False) -> listen.Choice:

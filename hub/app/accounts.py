@@ -111,7 +111,7 @@ async def register(s: AsyncSession, code: str, username: str, password: str,
     res = await s.execute(update(Invite).where(Invite.id == inv.id, Invite.used_at.is_(None)).values(used_at=utcnow()))
     if res.rowcount != 1:
         raise _fail(400, "Код приглашения уже использован")
-    user, token = await _create_account(s, username, password, inv.note or username)
+    user, token = await _create_account(s, username, password, inv.note or username, inviter_id=inv.created_by)
     inv.used_by = user.id
     if google is not None:
         user.google_sub, user.google_email = str(google["sub"]), google.get("email")
@@ -125,16 +125,26 @@ async def _check_name_free(s: AsyncSession, username: str) -> None:
         raise HTTPException(409, "Это имя уже занято, выберите другое")
 
 
-async def _create_account(s: AsyncSession, username: str, password: str, name: str) -> tuple[User, str]:
-    """The Navidrome user, then a Hub session for it."""
+async def _create_account(
+    s: AsyncSession, username: str, password: str, name: str, *, inviter_id: int | None = None,
+) -> tuple[User, str]:
+    """Create the Navidrome user, then a Hub session for it."""
     try:
-        async with NavidromeAdmin() as nd:
-            await nd.create_user(username, password, name=name)
+        try:
+            async with NavidromeAdmin() as nd:
+                await nd.create_user(username, password, name=name)
+        except AuthError:
+            # Only a validated invite may use its creator's existing credentials.
+            inviter = await s.get(User, inviter_id) if inviter_id is not None else None
+            if inviter is None or not inviter.is_admin:
+                raise
+            async with NavidromeAdmin(credentials=(inviter.nd_username, decrypt(inviter.nd_password_enc))) as nd:
+                await nd.create_user(username, password, name=name)
     except NavidromeUserExists as e:
         raise HTTPException(409, "Это имя уже занято, выберите другое") from e
     except AuthError as e:
         log.error("navidrome admin login failed: check NAVIDROME_ADMIN_USER/PASSWORD")
-        raise HTTPException(502, "Сервер музыки не принял учётную запись администратора") from e
+        raise HTTPException(502, "Регистрация временно недоступна: сервер музыки отклонил служебный вход. Сообщите администратору QQMusic.") from e
     return await auth.login(s, username, password)
 
 

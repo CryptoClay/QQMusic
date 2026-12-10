@@ -23,7 +23,7 @@ test('track gestures ignore scrolling, short taps and slow drags', () => {
   assert.equal(swipeTrack(20, 0, 100), null);
 });
 
-async function playerRecovery(online = true) {
+async function playerRecovery(online = true, status = 206) {
   const source = await readFile(new URL('../src/lib/listen.ts', import.meta.url), 'utf8');
   const timers = new Map();
   const events = {};
@@ -32,7 +32,9 @@ async function playerRecovery(online = true) {
     recoveryDelay,
     playbackError,
     navigator: { onLine: online },
+    fetch: async () => ({ status, ok: status < 300, json: async () => ({ detail: 'Источник временно недоступен' }) }),
     Date,
+    AbortController,
     window: {
       setTimeout(fn) {
         timers.set(++sequence, fn);
@@ -47,7 +49,7 @@ async function playerRecovery(online = true) {
       },
     },
   });
-  const core = source.slice(source.indexOf('let recoveryTimer:'), source.indexOf('/** `auto`: reached'));
+  const core = source.slice(source.indexOf('let streamDiagnosis:'), source.indexOf('/** `auto`: reached'));
   vm.runInContext(
     stripTypeScriptTypes(`
     let state = {track:{ref:'nd:song'},queue:[{ref:'nd:song'}],index:0,position:42,phase:'playing',error:null};
@@ -57,7 +59,7 @@ async function playerRecovery(online = true) {
     function play() { plays++; } function reportEnd() { errors++; }
     function listenStreamUrl(ref) { return '/api/listen/stream?ref='+ref; }
     ${core}
-    globalThis.driver = {fail:(code=2)=>recoverStream(audio,code),cancel:cancelRecovery,
+    globalThis.driver = {diagnose:()=>diagnoseStream(audio),fail:(code=2)=>recoverStream(audio,code),cancel:cancelRecovery,
       snapshot:()=>({state,pendingSeek,errors,plays,src:audio.src}),online:()=>{navigator.onLine=true;},
       change:()=>{cancelRecovery(); state={...state,track:{ref:'nd:another'},position:0};}};
   `),
@@ -118,6 +120,18 @@ test('decode and unsupported format failures do not repeatedly reopen the source
     assert.equal(p.timers.size, 0);
     assert.equal(p.driver.snapshot().state.phase, 'error');
   }
+});
+
+test('media error 4 retries a server outage but reports a missing file without retrying', async () => {
+  const transient = await playerRecovery(true, 503);
+  await transient.driver.diagnose();
+  assert.equal(transient.timers.size, 1);
+  transient.tick();
+  assert.match(transient.driver.snapshot().src, /retry=/);
+  const missing = await playerRecovery(true, 404);
+  await missing.driver.diagnose();
+  assert.equal(missing.timers.size, 0);
+  assert.equal(missing.driver.snapshot().state.error, 'Источник временно недоступен');
 });
 
 test('one unsupported lock-screen action does not disable other controls', async () => {

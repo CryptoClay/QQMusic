@@ -894,6 +894,7 @@ export type WaveOrigin = 'home_card' | 'catalog_card' | 'track_menu' | 'artist_m
   | 'search_file' | 'restart';
 
 export interface WaveNextIn {
+  recent?: string[];
   /** the events since the previous call (the same ones go to /api/plays/events: one event_id is stored once) */
   played: PlayEventIn[];
   /** refs of the wave's tracks still ahead in the player, not started: the answer replaces them */

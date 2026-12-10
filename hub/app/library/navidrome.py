@@ -243,10 +243,13 @@ class NavidromeAdmin:
     _token: str | None = None
     _token_at: float = 0
 
-    def __init__(self, client: httpx.AsyncClient | None = None):
+    def __init__(self, client: httpx.AsyncClient | None = None, *, credentials: tuple[str, str] | None = None):
         s = get_settings()
         self.base_url = s.navidrome_url.rstrip("/")
-        self._user, self._password = s.navidrome_admin_user, s.navidrome_admin_password
+        self._user, self._password = credentials or (s.navidrome_admin_user, s.navidrome_admin_password)
+        self._explicit_credentials = credentials is not None
+        if self._explicit_credentials:
+            self._token, self._token_at = None, 0
         self._client = client or httpx.AsyncClient(timeout=httpx.Timeout(30, connect=10))
         self._own_client = client is None
 
@@ -258,16 +261,17 @@ class NavidromeAdmin:
             await self._client.aclose()
 
     async def _jwt(self, fresh: bool = False) -> str:
-        cls = NavidromeAdmin
+        # A token issued to an invite creator must never enter the shared service-account cache.
+        cache = self if self._explicit_credentials else NavidromeAdmin
         # Navidrome's tokens live 48 h; renew well before, and its login endpoint is rate-limited
-        if fresh or cls._token is None or time.monotonic() - cls._token_at > 3600:
+        if fresh or cache._token is None or time.monotonic() - cache._token_at > 3600:
             r = await self._client.post(f"{self.base_url}/auth/login",
                                         json={"username": self._user, "password": self._password})
             if r.status_code == 401:
                 raise AuthError(40, "admin login failed")
             r.raise_for_status()
-            cls._token, cls._token_at = r.json()["token"], time.monotonic()
-        return cls._token
+            cache._token, cache._token_at = r.json()["token"], time.monotonic()
+        return cache._token
 
     async def _request(self, method: str, path: str, **kw: Any) -> httpx.Response:
         for fresh in (False, True):
@@ -287,6 +291,8 @@ class NavidromeAdmin:
         r = await self._request("POST", "/api/user", json={
             "userName": username, "name": name or username, "email": "", "password": password, "isAdmin": False,
         })
+        if r.status_code in (401, 403):
+            raise AuthError(40, "Navidrome rejected account creation")
         if r.status_code == 400 and "userName" in (r.json().get("errors") or {}):
             raise NavidromeUserExists(username)
         r.raise_for_status()

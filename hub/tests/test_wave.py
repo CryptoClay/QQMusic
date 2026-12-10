@@ -306,6 +306,22 @@ async def test_a_wave_hands_out_five_and_learns_from_what_was_played(env, monkey
     assert quiet(dl.query_json)
 
 
+async def test_wave_does_not_return_tracks_skipped_before_audio_started(env, monkeypatch) -> None:
+    await history(env["admin"])
+    fake_sources(monkeypatch, [tr(5000 + i) for i in range(30)])
+    c = env["client"]
+    start = await c.post("/api/wave/start", json={})
+    assert start.status_code == 200, start.text
+    wave = start.json()
+    skipped = [t["ref"] for t in wave["tracks"][:3]]
+    continuation = await c.post(f"/api/wave/{wave['session_id']}/next", json={
+        "recent": skipped, "queued": [t["ref"] for t in wave["tracks"][3:]],
+    })
+    assert continuation.status_code == 200, continuation.text
+    assert continuation.json()["tracks"]
+    assert not set(skipped).intersection(t["ref"] for t in continuation.json()["tracks"])
+
+
 async def test_an_event_sent_through_plays_first_gets_the_wave_context(env, monkeypatch) -> None:
     from app.db import session_scope
     from app.models import PlayEvent

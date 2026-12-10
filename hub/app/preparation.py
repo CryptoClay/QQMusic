@@ -27,7 +27,7 @@ def status(ref: str) -> dict:
     return {"stage": "checking", "progress": None}
 
 
-def prepare(user_id: int, refs: list[str]) -> int:
+def prepare(user_id: int, refs: list[str], *, current: str | None = None) -> int:
     from app import listen
 
     refs = list(dict.fromkeys(refs))[:2]
@@ -35,7 +35,8 @@ def prepare(user_id: int, refs: list[str]) -> int:
     if old and old[0] == refs:
         return len(refs)
     if old:
-        old[1].cancel()
+        # A foreground stream may attach just after this request arrives.
+        old[1].cancel(current)
     if not refs:
         _jobs.pop(user_id, None)
         return 0
@@ -76,7 +77,9 @@ async def _warm(refs: list[str]) -> None:
                 if remaining > 0 and getattr(provider, "bounded_fetch", False):
                     path = await listen._predownload(c, max_bytes=remaining)
                     remaining -= path.stat().st_size
-            except asyncio.CancelledError:
+            except asyncio.CancelledError as exc:
+                if exc.args and exc.args[0] == ref:
+                    raise
                 if cp and cp.task and cp.prio.background and not cp.readers:
                     cp.task.cancel()
                 job = listen._fetching.get(ref)

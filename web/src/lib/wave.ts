@@ -1,4 +1,5 @@
 import { clientStorage } from './storage';
+import { uniqueWaveTracks } from './waveQueue';
 import { useSyncExternalStore } from 'react';
 import { ApiError, api, errorMessage } from '../api/client';
 import type { PlayEventIn, WaveOrigin, WaveOut, WaveSeedIn, WaveTrackOut } from '../api/types';
@@ -119,6 +120,7 @@ export function artistSeed(t: SeedTrack): WaveSeedIn | null {
 
 const listenTrack = (t: WaveTrackOut): ListenTrack => ({
   ref: t.ref,
+  nd_song_id: t.nd_song_id,
   title: t.title,
   artist: t.artists?.length ? t.artists.join(', ') : t.artist,
   cover_url: t.cover_url,
@@ -158,7 +160,7 @@ export async function startWave(seed: WaveSeedIn | null | undefined, origin: Wav
     }
     const s: Session = { id: w.session_id, title: w.title, context: `wave:${w.session_id}`, refs: new Set(), songs: new Set(), pending: [], inFlight: [], busy: false, again: false };
     remember(s, w);
-    const tracks = w.tracks.map(listenTrack);
+    const tracks = uniqueWaveTracks(w.tracks.map(listenTrack));
     // A wave is a new list even when its seed is already playing; listen() would only toggle pause.
     listenAll(tracks, { shuffle: false, context: s.context });
     session = s;
@@ -187,7 +189,8 @@ async function ask() {
   const st = getListenState();
   const queued = st.queue.slice(st.index + 1).map((t) => t.ref);
   try {
-    const w = await api.waveNext(s.id, { played, queued });
+    const recent = st.queue.slice(Math.max(0, st.index - 49), st.index + 1).map((t) => t.ref);
+    const w = await api.waveNext(s.id, { played, queued, recent });
     if (session !== s || getListenState().context !== s.context) return;
     remember(s, w);
     if (w.tracks.length) replaceUpcoming(w.tracks.map(listenTrack));

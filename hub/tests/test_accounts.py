@@ -232,6 +232,22 @@ async def test_register_with_invite(env):
     assert (await env["admin"].delete(f"/api/admin/invites/{inv['id']}")).status_code == 409
 
 
+async def test_invite_uses_creator_when_service_credentials_are_stale(env, monkeypatch):
+    from app.config import get_settings
+    from app.library.navidrome import NavidromeAdmin
+
+    invite = await make_invite(env["admin"])
+    monkeypatch.setattr(get_settings(), "navidrome_admin_password", "stale-service-password")
+    NavidromeAdmin.forget_token()
+    async with env["client"]() as client:
+        result = await client.post("/api/auth/register", json={
+            "code": invite["code"], "username": "listener", "password": "listener-password",
+        })
+    assert result.status_code == 200, result.text
+    assert env["nd"]["users"]["listener"]["isAdmin"] is False
+    assert NavidromeAdmin._token is None
+
+
 async def test_register_rejects_bad_input_and_keeps_the_code(env):
     inv = await make_invite(env["admin"])
     async with env["client"]() as c:
