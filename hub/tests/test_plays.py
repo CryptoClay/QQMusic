@@ -567,12 +567,37 @@ async def test_import_likes_do_not_count_unless_liked_again(env):
         assert [e.kind for e in await user_events(s, uid, days=60, kinds=["finish", "skip"])] == ["finish", "skip"]
 
 
+async def test_recent_listening_shows_only_this_accounts_tracks(env):
+    from app.db import session_scope
+    from app.models import PlayEvent, User
+
+    c = env["client"]
+    now = datetime.now(UTC)
+    assert (await post(c, ev("start", at=now - timedelta(minutes=2), nd_song_id="ndK"),
+                       ev("start", at=now - timedelta(minutes=1), nd_song_id="ndX"),
+                       ev("like", at=now, nd_song_id="ndK")))["accepted"] == 3
+    async with session_scope() as s:
+        other = User(nd_username="other-listener", nd_password_enc="unused")
+        s.add(other)
+        await s.flush()
+        s.add(PlayEvent(user_id=other.id, event_id="other-start", ts=now.replace(tzinfo=None),
+                        kind="start", ref="dz:123", client="pwa",
+                        track_metadata={"title": "Чужой трек"}))
+
+    r = await c.get("/api/plays/recent")
+    assert r.status_code == 200
+    assert [(row["ref"], row["title"]) for row in r.json()] == [
+        ("nd:ndX", "Своё"), ("nd:ndK", "Группа крови"),
+    ]
+
+
 async def test_plays_need_login(env):
     from app.main import create_app
 
     async with app_client(create_app(), login=None) as anon:
         assert (await anon.post("/api/plays/events", json={"events": []})).status_code == 401
         assert (await anon.get("/api/dislikes")).status_code == 401
+        assert (await anon.get("/api/plays/recent")).status_code == 401
 
 
 def test_migration_carries_dislikes_of_past_imports(tmp_path):

@@ -41,6 +41,7 @@ import { LoginPage } from './pages/Login';
 import { ArtistsPage, LikedPage, NdAlbumPage, NdAlbumsPage, NdArtistPage, PlaylistPage } from './pages/MediaLibrary';
 import { MixPage, TastePage } from './pages/Mix';
 import { MorePage } from './pages/More';
+import { ProfilePage } from './pages/Profile';
 import { MusicSettingsPage, NotesPage, RecapPage, TrackDetailsPage } from './pages/Music';
 import { NextcloudPage } from './pages/Nextcloud';
 import { LibraryHealthPage } from './pages/LibraryHealth';
@@ -104,6 +105,7 @@ const ROUTES: RouteDef[] = [
   ['/install', 'more', () => <InstallPage />],
   ['/admin/server', 'more', () => <ServerPage />],
   ['/more', 'more', () => <MorePage />],
+  ['/profile', 'more', () => <ProfilePage />],
   ['/music-settings', 'more', () => <MusicSettingsPage />],
   ['/notes', 'library', () => <NotesPage />],
   ['/recap', 'more', () => <RecapPage />],

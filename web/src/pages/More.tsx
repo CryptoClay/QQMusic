@@ -49,6 +49,7 @@ export function MorePage() {
             <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-accent font-bold uppercase text-on-accent">{me.username.slice(0, 1)}</span>
             <span className="min-w-0"><span className="block truncate font-semibold" title={me.username}>{me.username}</span><span className="block break-all text-sm text-muted">{[me.is_admin ? 'Администратор' : 'Пользователь', me.email, me.google_email && `Google: ${me.google_email}`].filter(Boolean).join(' · ')}</span></span>
           </li>
+          <Item icon="user" to="/profile" title="Мой профиль" />
           <Item icon="logout" title="Выйти" onClick={doLogout} danger />
         </SettingsGroup>
         <SettingsGroup title="Воспроизведение и уведомления">
@@ -96,6 +97,7 @@ export function MorePage() {
       </div>
 
       <ul className="mx-4 overflow-hidden rounded-xl bg-surface">
+        <Item icon="user" to="/profile" title="Мой профиль" />
         <Item icon="download" title="Подготовка следующих треков" sub="До двух записей; учитывает экономию трафика" onClick={toggleWarm} right={<Switch on={warm} />} />
         <Item icon="refresh" to="/sources" title="Состояние источников" sub="Доступность поиска и аудио" />
         <Item icon="volume" to="/music-settings" title="Музыка и звук" sub="Версии, радио, эквалайзер и переходы" />

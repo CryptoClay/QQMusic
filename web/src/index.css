@@ -1,6 +1,7 @@
 @import 'tailwindcss';
 @import './home-motion.css';
 @import './interface-motion.css';
+@import './profile-pages.css';
 
 @theme {
   --color-bg: #0b0b0b;

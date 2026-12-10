@@ -2,10 +2,10 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import { api } from '../api/client';
 import type { AdminUserOut, InviteOut } from '../api/types';
 import { Icon } from '../components/Icon';
-import { Button, Empty, ErrorState, Field, IconButton, PageHeader, SectionTitle, Segmented, Sheet, SkeletonRows, cx } from '../components/ui';
-import { fmtDate, fmtWhen, parseTime, plural } from '../lib/format';
+import { Button, Empty, ErrorState, Field, IconButton, PageHeader, Segmented, Sheet, SkeletonRows, cx } from '../components/ui';
+import { fmtDate, fmtWhen, parseTime } from '../lib/format';
 import { useAsync } from '../lib/hooks';
-import { Link } from '../lib/router';
+import { Link, useRoute } from '../lib/router';
 import { useSession } from '../lib/session';
 import { EMBEDDED } from '../lib/embedded';
 import { canShare, copyText, shareText } from '../lib/share';
@@ -18,8 +18,12 @@ const DAYS = [
 ];
 
 export function AdminPage() {
-  const users = useAsync((s) => api.adminUsers(s), []);
-  const invites = useAsync((s) => api.invites(s), []);
+  const { me } = useSession();
+  const users = useAsync(api.adminUsers, [], me.is_admin);
+  const invites = useAsync(api.invites, [], me.is_admin);
+  const showInvites = useRoute().query.get('tab') === 'invites';
+  const [query, setQuery] = useState('');
+  const [role, setRole] = useState('all');
   const [creating, setCreating] = useState(false);
   const [shown, setShown] = useState<InviteOut>();
 
@@ -38,89 +42,106 @@ export function AdminPage() {
 
   const active = invites.data?.filter((i) => i.status === 'active') ?? [];
   const past = invites.data?.filter((i) => i.status !== 'active') ?? [];
-  const d = users.data;
+  const q = query.trim().toLocaleLowerCase();
+  const filtered = (users.data?.users ?? []).filter((u) => {
+    const matchesRole = role === 'all' || (role === 'admin' && u.is_admin)
+      || (role === 'member' && !u.is_admin && u.in_hub) || (role === 'player' && !u.in_hub);
+    return matchesRole && [u.username, u.name, u.email, u.google_email]
+      .some((value) => value?.toLocaleLowerCase().includes(q));
+  });
+  if (!me.is_admin) return <Empty icon="lock" title="Требуются права администратора" />;
+  const refresh = () => {
+    users.reload(true);
+    invites.reload(true);
+  };
 
   return (
-    <div className="pb-6">
-      {/* in the app the page is opened from its settings: the system back leaves it */}
-      <PageHeader title="Пользователи" back={EMBEDDED ? undefined : '/more'} right={<IconButton icon="refresh" label="Обновить" onClick={() => (users.reload(true), invites.reload(true))} />} />
-
-      <ul className="mx-4 mb-3 overflow-hidden rounded-xl bg-surface">
-        <InsightLink to="/admin/server" icon="refresh" title="Состояние сервера" sub="место, очередь, источники и ошибки" />
-        <InsightLink to="/admin/insights" icon="history" title="Аналитика пользователей" sub="прослушивания, миксы, волна по пользователям" />
-        <InsightLink to="/admin/taste" icon="heart" title="Веса песен у всех" sub="песни × пользователи по профилю вкуса" />
-      </ul>
-
-      {d && (
-        <div className="grid grid-cols-3 gap-2 px-4 pb-2">
-          <Tile label="Пользователей" value={String(d.users.length)} />
-          <Tile label="Активных приглашений" value={String(active.length)} />
-          <Tile label="Песен всего" value={String(d.library_tracks)} />
+    <div className="qq-admin-index mx-auto max-w-[1080px] pb-10">
+      <PageHeader title="Пользователи" back={EMBEDDED ? undefined : '/more'} right={
+        <div className="flex items-center gap-1">
+          <IconButton icon="refresh" label="Обновить" className="!hidden sm:!inline-flex" onClick={refresh} />
+          <Button small variant="primary" icon="plus" className="!min-h-11 !px-2.5 sm:!px-3.5 max-[400px]:[&_svg]:hidden" onClick={() => setCreating(true)}>Пригласить</Button>
         </div>
-      )}
-
-      <SectionTitle
-        right={
-          <Button small variant="primary" icon="plus" onClick={() => setCreating(true)}>
-            Пригласить
-          </Button>
-        }
-      >
-        Приглашения
-      </SectionTitle>
-      {invites.loading ? (
-        <SkeletonRows n={2} />
-      ) : invites.error ? (
-        <ErrorState text={invites.error} onRetry={() => invites.reload()} />
-      ) : !active.length && !past.length ? (
-        <p className="px-4 pb-2 text-sm text-muted">
-          Новый человек входит по коду приглашения: создайте код и отправьте его. Код одноразовый.
-        </p>
-      ) : (
-        <ul className="mx-4 overflow-hidden rounded-xl bg-surface">
-          {active.map((inv) => (
-            <li key={inv.id} className="flex min-h-16 items-center gap-2 border-b border-line/60 py-2 pl-4 pr-1 last:border-0">
-              <button type="button" className="min-w-0 flex-1 text-left" onClick={() => setShown(inv)}>
-                <span className="block font-mono text-base font-semibold tracking-wider">{inv.code}</span>
-                <span className="block truncate text-xs text-muted">
-                  {[inv.note, `до ${fmtDate(inv.expires_at)}`].filter(Boolean).join(' · ')}
-                </span>
-              </button>
-              <IconButton icon="send" label="Отправить код" onClick={() => setShown(inv)} />
-              <IconButton icon="trash" label="Отозвать" onClick={() => revoke(inv)} />
-            </li>
-          ))}
-          {past.map((inv) => (
-            <li key={inv.id} className="flex min-h-14 items-center gap-3 border-b border-line/60 px-4 py-2 text-muted last:border-0">
-              <span className="min-w-0 flex-1">
-                <span className="block font-mono text-sm line-through">{inv.code}</span>
-                <span className="block truncate text-xs">
-                  {inv.status === 'used'
-                    ? `${inv.note ? inv.note + ' · ' : ''}аккаунт ${inv.used_by ?? '—'} создан ${fmtWhen(inv.used_at)}`
-                    : `${inv.note ? inv.note + ' · ' : ''}истёк ${fmtDate(inv.expires_at)}`}
-                </span>
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
-
-      <SectionTitle>Пользователи</SectionTitle>
-      {users.loading ? (
-        <SkeletonRows n={3} />
-      ) : users.error ? (
-        <ErrorState text={users.error} onRetry={() => users.reload()} />
-      ) : !d?.users.length ? (
-        <Empty icon="user" title="Пользователей нет" />
-      ) : (
-        <ul className="space-y-2 px-4">
-          {d.users.map((u) => (
-            <li key={u.username}>
-              <UserCard u={u} />
-            </li>
-          ))}
-        </ul>
-      )}
+      } />
+      <div className="px-4">
+        <nav className="qq-account-nav mb-4" aria-label="Управление пользователями">
+          <Link to="/admin" aria-current={!showInvites ? 'page' : undefined}>Пользователи</Link>
+          <Link to="/admin?tab=invites" aria-current={showInvites ? 'page' : undefined}>
+            Приглашения{active.length > 0 && <span className="ml-1.5 rounded-full bg-raised px-2 text-xs">{active.length}</span>}
+          </Link>
+          <IconButton icon="refresh" label="Обновить" className="ml-auto sm:!hidden" onClick={refresh} />
+        </nav>
+        {showInvites ? (
+          <section key="invites" data-reveal className="qq-account-panel overflow-hidden" aria-label="Приглашения">
+            {invites.loading ? (
+              <SkeletonRows n={2} />
+            ) : invites.error ? (
+              <ErrorState text={invites.error} onRetry={() => invites.reload()} />
+            ) : !active.length && !past.length ? (
+              <p className="px-4 py-4 text-sm text-muted">
+                Новый человек входит по коду приглашения: создайте код и отправьте его. Код одноразовый.
+              </p>
+            ) : (
+              <ul>
+                {active.map((inv) => (
+                  <li key={inv.id} className="flex min-h-16 items-center gap-2 border-b border-line/60 py-2 pl-4 pr-1 last:border-0">
+                    <button type="button" className="min-w-0 flex-1 text-left" onClick={() => setShown(inv)}>
+                      <span className="block font-mono text-base font-semibold tracking-wider">{inv.code}</span>
+                      <span className="block truncate text-xs text-muted">
+                        {[inv.note, `до ${fmtDate(inv.expires_at)}`].filter(Boolean).join(' · ')}
+                      </span>
+                    </button>
+                    <IconButton icon="send" label="Отправить код" onClick={() => setShown(inv)} />
+                    <IconButton icon="trash" label="Отозвать" onClick={() => revoke(inv)} />
+                  </li>
+                ))}
+                {past.map((inv) => (
+                  <li key={inv.id} className="flex min-h-14 items-center gap-3 border-b border-line/60 px-4 py-2 text-muted last:border-0">
+                    <span className="min-w-0 flex-1">
+                      <span className="block font-mono text-sm line-through">{inv.code}</span>
+                      <span className="block truncate text-xs">
+                        {inv.status === 'used'
+                          ? `${inv.note ? inv.note + ' · ' : ''}аккаунт ${inv.used_by ?? '—'} создан ${fmtWhen(inv.used_at)}`
+                          : `${inv.note ? inv.note + ' · ' : ''}истёк ${fmtDate(inv.expires_at)}`}
+                      </span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        ) : (
+          <section key="users" data-reveal className="qq-account-panel overflow-hidden" aria-label="Список пользователей">
+            <div className="flex flex-wrap gap-2 border-b border-line p-3">
+              <label className="relative min-w-0 flex-[1_1_12rem]">
+                <Icon name="search" size={18} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
+                <input type="search" className="input !min-h-11 !pl-10" aria-label="Поиск пользователей"
+                  placeholder="Имя, логин или почта" value={query} onChange={(e) => setQuery(e.target.value)} />
+              </label>
+              <select aria-label="Роль" className="input !min-h-11 !w-auto max-w-full" value={role} onChange={(e) => setRole(e.target.value)}>
+                <option value="all">Все роли</option>
+                <option value="admin">Администраторы</option>
+                <option value="member">Слушатели</option>
+                <option value="player">Только плеер</option>
+              </select>
+            </div>
+            {users.loading ? <SkeletonRows n={3} /> : users.error ? <ErrorState text={users.error} onRetry={() => users.reload()} /> :
+              !filtered.length ? <Empty icon="user" title={users.data?.users.length ? 'Пользователи не найдены' : 'Пользователей пока нет'} /> : <>
+                <div className="qq-account-grid qq-account-labels border-b border-line text-xs text-muted" aria-hidden="true">
+                  <span>Имя</span><span>Роль</span><span>Активность</span><span>Ошибки</span><span />
+                </div>
+                <ul>
+                  {filtered.map((u) => <li key={u.username} className="border-b border-line/60 last:border-0"><UserRow u={u} /></li>)}
+                </ul>
+              </>}
+          </section>
+        )}
+        <nav data-reveal className="mt-5 grid gap-2 sm:grid-cols-3" aria-label="Администрирование">
+          <InsightLink to="/admin/server" icon="refresh" title="Состояние сервера" />
+          <InsightLink to="/admin/insights" icon="history" title="Аналитика" />
+          <InsightLink to="/admin/taste" icon="heart" title="Веса треков" />
+        </nav>
+      </div>
 
       <CreateInviteSheet
         open={creating}
@@ -136,27 +157,13 @@ export function AdminPage() {
   );
 }
 
-function InsightLink({ to, icon, title, sub }: { to: string; icon: 'history' | 'heart' | 'refresh'; title: string; sub: string }) {
+function InsightLink({ to, icon, title }: { to: string; icon: 'history' | 'heart' | 'refresh'; title: string }) {
   return (
-    <li className="border-b border-line/60 last:border-0">
-      <Link to={to} className="flex min-h-14 items-center gap-3 px-4 py-2 hover:bg-fg/5">
-        <Icon name={icon} size={20} className="shrink-0 text-accent" />
-        <span className="min-w-0 flex-1">
-          <span className="block font-semibold">{title}</span>
-          <span className="block truncate text-xs text-muted">{sub}</span>
-        </span>
-        <Icon name="chevron" size={18} className="shrink-0 text-dim" />
-      </Link>
-    </li>
-  );
-}
-
-function Tile({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="min-w-0 rounded-xl bg-surface px-3 py-2.5">
-      <div className="truncate text-lg font-bold">{value}</div>
-      <div className="truncate text-[11px] text-muted">{label}</div>
-    </div>
+    <Link to={to} className="flex min-h-11 items-center gap-2 rounded-xl border border-line px-3 text-sm text-muted hover:bg-hover hover:text-fg">
+      <Icon name={icon} size={17} className="shrink-0 text-accent" />
+      <span className="flex-1">{title}</span>
+      <Icon name="chevron" size={15} />
+    </Link>
   );
 }
 
@@ -180,40 +187,31 @@ function Badge({ children }: { children: ReactNode }) {
   return <span className="shrink-0 rounded-full bg-raised px-2 py-0.5 text-[11px] font-semibold text-muted">{children}</span>;
 }
 
-function UserCard({ u }: { u: AdminUserOut }) {
+function UserRow({ u }: { u: AdminUserOut }) {
   const seen = lastActivity(u);
   const body = (
     <>
-      <div className="flex items-center gap-3">
-        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent font-bold uppercase text-on-accent">{u.username.slice(0, 1)}</span>
-        <span className="min-w-0 flex-1">
-          <span className="flex items-center gap-1.5">
-            <span className="truncate font-semibold">{u.username}</span>
-            <UserBadges u={u} />
-          </span>
-          <span className="block truncate text-xs text-muted">
-            {[u.name && u.name !== u.username ? u.name : null, seen ? `был(а) ${fmtWhen(seen)}` : 'ещё не заходил(а)'].filter(Boolean).join(' · ')}
-          </span>
+      <span className="flex min-w-0 items-center gap-2.5">
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-accent/15 text-sm font-bold uppercase text-accent">{u.username.slice(0, 1)}</span>
+        <span className="min-w-0">
+          <span className="block truncate text-sm font-semibold" title={u.name || u.username}>{u.name || u.username}</span>
+          {u.name && u.name !== u.username && <span className="block truncate text-xs text-muted">@{u.username}</span>}
         </span>
-        {u.id != null && <Icon name="chevron" size={18} className="shrink-0 text-dim" />}
-      </div>
-      {u.in_hub && (
-        <div className="mt-3 grid grid-cols-3 gap-2 text-center">
-          <Stat value={String(u.tracks_added)} label="добавлено в библиотеку" />
-          <Stat value={String(u.downloads_done)} label={plural(u.downloads_done, ['песня скачана', 'песни скачано', 'песен скачано'])} />
-          <Stat value={u.starred_songs == null ? '—' : String(u.starred_songs)} label="♥ понравилось" />
-        </div>
-      )}
+      </span>
+      <span className={cx('qq-account-role rounded-full bg-raised px-2 py-1 text-[11px] font-semibold', u.is_admin ? 'text-accent' : 'text-muted')}>
+        {u.is_admin ? 'Админ' : u.in_hub ? 'Слушатель' : 'Только плеер'}
+      </span>
+      <span className="qq-account-seen text-muted">{seen ? fmtWhen(seen) : 'Нет активности'}</span>
+      <span className={cx('qq-account-errors', u.downloads_failed ? 'font-semibold text-warn' : 'text-muted')}
+        aria-label={u.in_hub ? `Ошибок загрузки: ${u.downloads_failed}` : 'Нет данных о загрузках'}>
+        {u.in_hub ? u.downloads_failed || '—' : '—'}{u.downloads_failed > 0 && <span className="ml-1 sm:hidden">с ошибкой</span>}
+      </span>
+      <span className="qq-account-arrow text-muted">{u.id != null && <Icon name="chevron" size={16} />}</span>
     </>
   );
-  const cls = 'block rounded-xl bg-surface p-3';
-  return u.id != null ? (
-    <Link to={`/admin/user/${u.id}`} className={cx(cls, 'hover:bg-fg/5')}>
-      {body}
-    </Link>
-  ) : (
-    <div className={cls}>{body}</div>
-  );
+  return u.id != null
+    ? <Link to={`/admin/user/${u.id}`} className="qq-account-grid hover:bg-hover focus-visible:bg-hover">{body}</Link>
+    : <div className="qq-account-grid">{body}</div>;
 }
 
 export function Stat({ value, label }: { value: string; label: string }) {
@@ -261,11 +259,11 @@ function CreateInviteSheet({ open, onClose, onCreated }: { open: boolean; onClos
 }
 
 function inviteMessage(inv: InviteOut, hubUrl: string): string {
-  const apk = `${hubUrl.replace(/\/$/, '')}/app/latest.apk`;
+  const site = hubUrl.replace(/\/$/, '');
   return [
     `Приглашение в QQMusic${inv.note ? ` для: ${inv.note}` : ''}.`,
-    `1. Установите приложение: ${apk}`,
-    '2. На экране входа нажмите «Далее», затем «Регистрация по коду».',
+    `1. Откройте QQMusic: ${site}`,
+    '2. На экране входа нажмите «У меня есть код приглашения».',
     `3. Введите код ${inv.code} и придумайте имя и пароль.`,
     `Код действует до ${fmtDate(inv.expires_at)}.`,
   ].join('\n');

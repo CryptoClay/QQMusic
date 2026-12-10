@@ -1,0 +1,194 @@
+.qq-profile { padding-top: max(12px, env(safe-area-inset-top)); }
+
+.qq-profile-hero {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  align-items: end;
+  min-height: clamp(13rem, 27vw, 21rem);
+  overflow: hidden;
+  padding: clamp(1.1rem, 4vw, 2.5rem);
+  border: 1px solid #6c4737;
+  border-radius: 1.65rem;
+  color: #fff6ef;
+  background: radial-gradient(ellipse at 86% 22%, #a65030, transparent 66%), #2b1d21;
+}
+
+.qq-profile-art {
+  position: absolute;
+  inset: -20% -5% -25% auto;
+  width: min(76%, 46rem);
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-content: center;
+  gap: .55rem;
+  transform: rotate(-12deg) scale(1.08);
+  pointer-events: none;
+}
+
+.qq-profile-art-tile {
+  aspect-ratio: 1;
+  overflow: hidden;
+  border: 1px solid #ffba8738;
+  border-radius: .6rem;
+  background: linear-gradient(145deg, #9b5539, #3c232b);
+}
+.qq-profile-art-tile:nth-child(3n + 2) { background: linear-gradient(130deg, #53353f, #a66342); }
+.qq-profile-art-tile:nth-child(3n) { background: linear-gradient(150deg, #b06b4d, #603437); }
+
+.qq-profile-shade {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, #22161bf0 0%, #27181db5 35%, transparent 100%),
+    linear-gradient(0deg, #21171be6 0%, transparent 85%);
+}
+
+.qq-profile-avatar {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: clamp(3.2rem, 8vw, 6rem);
+  aspect-ratio: 1;
+  border: 1px solid #ffd1a888;
+  border-radius: 38%;
+  background: linear-gradient(145deg, #ffc097, #ed8854);
+  box-shadow: 0 12px 30px #1a101460;
+  color: #361e19;
+  font-size: clamp(1.45rem, 4vw, 2.7rem);
+  font-weight: 750;
+  text-transform: uppercase;
+}
+
+.qq-profile-settings, .qq-profile-link {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  gap: .3rem;
+  font-size: .82rem;
+  font-weight: 600;
+}
+.qq-profile-link { color: var(--color-accent); }
+.qq-profile-settings { color: #f9d1bb; }
+.qq-profile-settings:hover, .qq-profile-link:hover { text-decoration: underline; }
+
+.qq-profile-resume {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  margin-top: .8rem;
+  padding: .8rem;
+  border: 1px solid var(--color-line);
+  border-radius: 1rem;
+  background: var(--color-surface);
+}
+
+.qq-profile-play {
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+}
+.qq-profile-play:hover { background: var(--color-accent-strong); }
+
+.qq-profile-shelf {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .75rem;
+}
+@media (min-width: 640px) {
+  .qq-profile-shelf { grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); }
+}
+
+.qq-profile-record {
+  overflow: hidden;
+  border: 1px solid var(--color-line);
+  border-radius: 1rem;
+  background: var(--color-surface);
+}
+.qq-profile-record-art { position: relative; aspect-ratio: 1; overflow: hidden; }
+.qq-profile-record-art [role="img"] { background: linear-gradient(140deg, #784734, #33252e); color: #ffd2b2; }
+.qq-profile-record:nth-child(3n + 2) .qq-profile-record-art [role="img"] { background: linear-gradient(140deg, #405956, #252b33); color: #b7ddd5; }
+.qq-profile-record:nth-child(3n) .qq-profile-record-art [role="img"] { background: linear-gradient(140deg, #66495e, #2d2433); color: #efd0e7; }
+.qq-profile-pin, .qq-profile-record-play { position: absolute; right: .35rem; }
+.qq-profile-pin { top: .35rem; background: #191618ed; color: #fff2e8; }
+.qq-profile-pin:hover { background: #362525; }
+.qq-profile-pin[aria-pressed="true"] { color: #ffb77d; }
+.qq-profile-pin[aria-pressed="true"] svg { fill: currentColor; }
+.qq-profile-record-play { bottom: .35rem; }
+
+.qq-profile-empty {
+  padding: 1rem;
+  border: 1px dashed var(--color-line);
+  border-radius: 1rem;
+  color: var(--color-muted);
+  font-size: .875rem;
+}
+.qq-profile-recent-row {
+  display: flex;
+  width: 100%;
+  min-height: 3.8rem;
+  align-items: center;
+  gap: .62rem;
+  padding: .5rem .75rem;
+  text-align: left;
+  font-size: .875rem;
+}
+.qq-profile-recent-row time { max-width: 5.25rem; }
+.qq-profile-recent-row:hover, .qq-profile-recent-row:focus-visible { background: var(--color-hover); }
+
+.qq-account-panel { border: 1px solid var(--color-line); border-radius: 1rem; background: var(--color-surface); }
+.qq-account-nav { display: flex; flex-wrap: wrap; gap: .1rem .85rem; border-bottom: 1px solid var(--color-line); }
+.qq-account-nav > a {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  padding: .45rem .22rem;
+  border-bottom: 2px solid transparent;
+  font-size: .875rem;
+  font-weight: 600;
+  color: var(--color-muted);
+}
+.qq-account-nav > a:hover { color: var(--color-fg); }
+.qq-account-nav > a[aria-current="page"] { color: var(--color-fg); border-color: var(--color-accent); }
+.qq-account-grid {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .25rem .65rem;
+  padding: .65rem .8rem;
+}
+.qq-account-grid .qq-account-role { grid-column: 2; grid-row: 1; justify-self: end; }
+.qq-account-grid .qq-account-seen, .qq-account-grid .qq-account-errors { font-size: .75rem; }
+.qq-account-grid .qq-account-errors { justify-self: end; }
+.qq-account-grid .qq-account-arrow { display: none; }
+.qq-account-labels { display: none; }
+@media (min-width: 640px) {
+  .qq-account-grid { grid-template-columns: minmax(0, 2fr) minmax(6.7rem, 1fr) minmax(7rem, 1fr) 4rem 1rem; }
+  .qq-account-grid .qq-account-role { grid-column: auto; grid-row: auto; justify-self: start; }
+  .qq-account-grid .qq-account-errors { justify-self: start; }
+  .qq-account-grid .qq-account-arrow { display: block; }
+  .qq-account-labels { display: grid; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .qq-profile-art { animation: qq-cover-entrance 560ms cubic-bezier(.2,.7,.25,1) both; }
+  .qq-profile-record, .qq-profile-record img, .qq-profile-recent-row, .qq-account-nav > a { transition: background-color 220ms ease, border-color 220ms ease, color 220ms ease, transform 280ms ease; }
+  .qq-profile-record:focus-within, .qq-profile-record:hover { border-color: color-mix(in srgb, var(--color-accent) 42%, var(--color-line)); }
+  @media (hover: hover) {
+    .qq-profile-record:hover img { transform: scale(1.045); }
+  }
+}
+@keyframes qq-cover-entrance {
+  from { opacity: .46; transform: translateX(12px) rotate(-13deg) scale(1.1); }
+  to { opacity: 1; transform: rotate(-12deg) scale(1.08); }
+}
+
+.qq-account-detail-tabs [role='tablist'] { flex-wrap: wrap; overflow: visible; }
+.qq-account-detail-tabs [role='tab'] { min-height: 44px; }
+
+@media (max-width: 359px) {
+  .qq-admin-index > header h1 { font-size: 1rem; }
+}

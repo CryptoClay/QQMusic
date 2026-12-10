@@ -6,14 +6,14 @@ from datetime import date
 from zoneinfo import ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import plays
 from app.api.schemas import DislikeIn, DislikeOut, PlayEventRejected, PlayEventsIn, PlayEventsOut
 from app.auth import current_user
 from app.db import get_session
-from app.models import Dislike, User
+from app.models import Dislike, PlayEvent, User
 
 router = APIRouter(tags=["plays"])
 
@@ -35,6 +35,35 @@ async def events(body: PlayEventsIn, user: User = Depends(current_user),
             await listened(user.id, ref)
     return PlayEventsOut(accepted=r.accepted, duplicates=r.duplicates,
                          rejected=[PlayEventRejected(**x) for x in r.rejected])
+
+
+@router.get("/api/plays/recent")
+async def recent_tracks(user: User = Depends(current_user),
+                        s: AsyncSession = Depends(get_session, scope="function")):
+    from app.api.medialib import cover_url
+
+    rows = (await s.scalars(
+        select(PlayEvent).where(
+            PlayEvent.user_id == user.id,
+            PlayEvent.target_type == "track",
+            or_(PlayEvent.kind == "start", and_(PlayEvent.kind == "finish", PlayEvent.client == "navidrome")),
+            PlayEvent.superseded_scrobble.is_(False),
+            or_(PlayEvent.ref.is_not(None), PlayEvent.nd_song_id.is_not(None)),
+        ).order_by(PlayEvent.ts.desc(), PlayEvent.id.desc()).limit(12)
+    )).all()
+    result = []
+    for row in rows:
+        metadata = row.track_metadata or {}
+        nd = row.nd_song_id
+        ref = f"nd:{nd}" if nd else row.ref
+        result.append({
+            "id": row.id, "ref": ref, "nd_song_id": nd, "played_at": row.ts,
+            "title": metadata.get("title") or "Трек без названия",
+            "artist": metadata.get("artist_credit") or "",
+            "cover_url": cover_url(f"mf-{nd}") if nd else None,
+            "duration_s": row.duration_s,
+        })
+    return result
 
 
 @router.get("/api/plays/summary")
