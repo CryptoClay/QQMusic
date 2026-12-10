@@ -49,18 +49,23 @@ async function playerRecovery(online = true, status = 206) {
       },
     },
   });
-  const core = source.slice(source.indexOf('let streamDiagnosis:'), source.indexOf('/** `auto`: reached'));
+  const core = source.slice(source.indexOf('const WAVE_START_TIMEOUT_MS'), source.indexOf('/** `auto`: reached'));
   vm.runInContext(
     stripTypeScriptTypes(`
-    let state = {track:{ref:'nd:song'},queue:[{ref:'nd:song'}],index:0,position:42,phase:'playing',error:null};
-    let audio = {src:''}, pendingSeek = 0, played = null, errors = 0, plays = 0;
+    let state = {track:{ref:'nd:song'},queue:[{ref:'nd:song'}],index:0,position:42,phase:'playing',error:null,context:'library'};
+    let audio = {src:'', pause(){}, removeAttribute(){this.src='';}, load(){}};
+    let resolving = null, pendingSeek = 0, played = null, errors = 0, plays = 0, notices = 0;
+    function toast() { notices++; }
+    function hasNext(s) { return s.index+1 < s.queue.length; }
+    function start(queue,index) { cancelRecovery(); set({index,track:queue[index],phase:'resolving'}); armWaveStart(audio); }
     function set(patch) { state = {...state, ...patch}; }
     function finishFade() {} function accrue() {} function checkpoint() {}
     function play() { plays++; } function reportEnd() { errors++; }
     function listenStreamUrl(ref) { return '/api/listen/stream?ref='+ref; }
     ${core}
     globalThis.driver = {diagnose:()=>diagnoseStream(audio),fail:(code=2)=>recoverStream(audio,code),cancel:cancelRecovery,
-      snapshot:()=>({state,pendingSeek,errors,plays,src:audio.src}),online:()=>{navigator.onLine=true;},
+      wave:()=>{set({context:'wave:test',phase:'resolving',queue:Array.from({length:6},(_,i)=>({ref:'nd:'+i,title:'Song '+i}))}); armWaveStart(audio);},
+      snapshot:()=>({state,pendingSeek,errors,plays,notices,src:audio.src}),online:()=>{navigator.onLine=true;},
       change:()=>{cancelRecovery(); state={...state,track:{ref:'nd:another'},position:0};}};
   `),
     context,
@@ -132,6 +137,24 @@ test('media error 4 retries a server outage but reports a missing file without r
   await missing.driver.diagnose();
   assert.equal(missing.timers.size, 0);
   assert.equal(missing.driver.snapshot().state.error, 'Источник временно недоступен');
+});
+
+test('the wave skips a slow startup at most three times in a row', async () => {
+  const p = await playerRecovery();
+  p.driver.wave();
+  for (let i = 0; i < 4; i++) p.tick();
+  assert.equal(p.driver.snapshot().state.index, 3);
+  assert.equal(p.driver.snapshot().notices, 3);
+  assert.equal(p.driver.snapshot().state.phase, 'error');
+  assert.equal(p.timers.size, 0);
+});
+
+test('cancelling startup prevents a later automatic skip', async () => {
+  const p = await playerRecovery();
+  p.driver.wave();
+  p.driver.cancel();
+  p.tick();
+  assert.equal(p.driver.snapshot().state.index, 0);
 });
 
 test('one unsupported lock-screen action does not disable other controls', async () => {

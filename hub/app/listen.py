@@ -716,6 +716,15 @@ async def _resolve_song(ref: str, song_id: str) -> Choice:
 
 
 async def _resolve_deezer(ref: str, id_: str, probe: bool, *, full_only: bool = False) -> Choice:
+    # An indexed track with an exact catalog ID can play even if the catalog is offline.
+    async with session_scope() as s:
+        rows = (await s.execute(select(Track).where(
+            Track.deezer_track_id == id_, Track.nd_song_id.is_not(None),
+        ).order_by(Track.id))).scalars().all()
+    for row in rows:
+        path = get_settings().library_dir / row.path
+        if path.is_file():
+            return Choice(ref, "library", row.artist, row.title, row.duration_s, path=path, nd_song_id=row.nd_song_id)
     assert svc.deezer is not None
     try:
         t = await svc.deezer.get_track(id_)

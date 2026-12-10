@@ -351,6 +351,8 @@ function el(): HTMLAudioElement {
   a.addEventListener('playing', () => {
     if (audio !== a) return;
     cancelRecovery();
+    waveHasPlayed = true;
+    consecutiveWaveSkips = 0;
     lastAudioProgress = Date.now();
     if (fadingTail && fadeTimer === undefined) {
       const seconds = Math.max(0, Math.min(musicSettings().crossfade_s, fadingTail.duration - fadingTail.currentTime || 0));
@@ -417,29 +419,70 @@ function play(a: HTMLAudioElement) {
   const source = a.src;
   a.play().catch((e: unknown) => {
     if (audio !== a || a.src !== source) return;
-    if ((e as Error)?.name === 'NotAllowedError') { finishFade(); set({ phase: 'paused' }); }
+    if ((e as Error)?.name === 'NotAllowedError') { cancelRecovery(); finishFade(); set({ phase: 'paused' }); }
   });
 }
 
+const WAVE_START_TIMEOUT_MS = 14000;
+const MAX_WAVE_START_SKIPS = 3;
+let waveStartTimer: number | undefined;
+let consecutiveWaveSkips = 0;
+let waveHasPlayed = false;
 let streamDiagnosis: AbortController | undefined;
 let recoveryTimer: number | undefined;
 let recoveryAttempts = 0;
 let resumeOnConnection = false;
 let lastAudioProgress = Date.now();
 function cancelRecovery() {
+  window.clearTimeout(waveStartTimer);
+  waveStartTimer = undefined;
   streamDiagnosis?.abort();
   streamDiagnosis = undefined;
   window.clearTimeout(recoveryTimer);
   recoveryTimer = undefined;
   resumeOnConnection = false;
 }
+function armWaveStart(a: HTMLAudioElement) {
+  if (waveHasPlayed || !state.context.startsWith('wave:') || waveStartTimer !== undefined) return;
+  waveStartTimer = window.setTimeout(() => {
+    if (audio !== a || !state.track || (state.phase !== 'resolving' && state.phase !== 'loading')) {
+      waveStartTimer = undefined;
+      return;
+    }
+    if (!navigator.onLine) { recoverStream(a); return; }
+    if (!skipUnavailableWaveTrack()) {
+      stopFailedStream(a, 'Источник не ответил вовремя. Повтори попытку или выбери другой трек.');
+    }
+  }, WAVE_START_TIMEOUT_MS);
+}
+function skipUnavailableWaveTrack(): boolean {
+  if (waveStartTimer === undefined || !navigator.onLine || consecutiveWaveSkips >= MAX_WAVE_START_SKIPS ||
+      !state.track || !hasNext(state)) return false;
+  consecutiveWaveSkips++;
+  toast(`«${state.track.title}» не удалось запустить. Включаем следующий трек.`);
+  reportEnd(false, true);
+  start(state.queue, state.index + 1, true);
+  return true;
+}
+function stopFailedStream(a: HTMLAudioElement, message: string) {
+  cancelRecovery();
+  resolving?.abort();
+  resolving = null;
+  reportEnd(false, true);
+  finishFade();
+  set({ phase: 'error', error: message });
+  a.pause();
+  a.removeAttribute('src');
+  a.load();
+}
 function reopenStream(a: HTMLAudioElement) {
   if (audio !== a || !state.track) return;
   pendingSeek = Math.max(0, state.position);
   a.src = listenStreamUrl(state.track.ref) + '&retry=' + Date.now();
   lastAudioProgress = Date.now();
-  play(a);
   set({ phase: 'loading', error: null });
+  armWaveStart(a);
+  play(a);
 }
 // Media elements report both HTTP failures and unsupported audio as error 4.
 // Check the same stream with a one-byte range before deciding whether to retry.
@@ -452,12 +495,14 @@ async function diagnoseStream(a: HTMLAudioElement) {
   set({ phase: 'loading', error: null });
   lastAudioProgress = Date.now();
   let code = 4;
+  let status: number | undefined;
   let detail: string | undefined;
   try {
     const response = await fetch(a.src, {
       headers: { Range: 'bytes=0-0', 'X-QQMusic-Prefetch': '1' },
       cache: 'no-store', credentials: 'same-origin', signal: ctl.signal,
     });
+    status = response.status;
     if (response.status === 408 || response.status === 429 || response.status >= 500) code = 2;
     if (!response.ok) {
       const body = await response.json().catch(() => null);
@@ -472,6 +517,10 @@ async function diagnoseStream(a: HTMLAudioElement) {
   }
   if (streamDiagnosis !== ctl) return;
   streamDiagnosis = undefined;
+  if (status === 401 || status === 403) {
+    stopFailedStream(a, detail || 'Сервер отклонил запрос аудио.');
+    return;
+  }
   recoverStream(a, code, detail);
 }
 function recoverStream(a: HTMLAudioElement, code = 2, detail?: string) {
@@ -479,6 +528,7 @@ function recoverStream(a: HTMLAudioElement, code = 2, detail?: string) {
   finishFade();
   if (played?.started) { accrue(played); played.anchor = null; checkpoint(); }
   if (!navigator.onLine) {
+    cancelRecovery();
     resumeOnConnection = true;
     set({ phase: 'error', error: playbackError(code, false) });
     return;
@@ -489,8 +539,8 @@ function recoverStream(a: HTMLAudioElement, code = 2, detail?: string) {
     set({ phase: 'loading', error: null });
     recoveryTimer = window.setTimeout(() => { recoveryTimer = undefined; reopenStream(a); }, delay);
   } else {
-    reportEnd(false, true);
-    set({ phase: 'error', error: detail || playbackError(code, true) });
+    if (skipUnavailableWaveTrack()) return;
+    stopFailedStream(a, detail || playbackError(code, true));
   }
 }
 window.addEventListener('online', () => {
@@ -517,6 +567,7 @@ function finishFade() {
 function start(queue: readonly ListenTrack[], index: number, auto = false, position = 0, autoplay = true, fading = false) {
   cancelRecovery();
   recoveryAttempts = 0;
+  waveHasPlayed = false;
   lastAudioProgress = Date.now();
   if (!fading) finishFade();
   stopPreview();
@@ -532,8 +583,10 @@ function start(queue: readonly ListenTrack[], index: number, auto = false, posit
   pendingSeek = position;
   set({ track, queue, index, context: listContext, phase: autoplay ? 'resolving' : 'paused', info: null, error: null, position, duration: track.duration_s ?? 0 });
   a.src = listenStreamUrl(track.ref);
-  if (autoplay) play(a);
-  else a.load();
+  if (autoplay) {
+    armWaveStart(a);
+    play(a);
+  } else a.load();
   mediaSession(track);
   prefetchNext();
   api.listen(track.ref, ctl.signal).then(
@@ -547,8 +600,13 @@ function start(queue: readonly ListenTrack[], index: number, auto = false, posit
       // The audio may already be playing: metadata and media are independent requests.
       if (state.phase === 'playing' || streamDiagnosis || recoveryTimer !== undefined ||
         (e instanceof ApiError && (e.status === 0 || e.status === 408 || e.status === 429 || e.status >= 500))) return;
+      if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
+        stopFailedStream(a, errorMessage(e));
+        return;
+      }
+      if (state.phase === 'resolving' && skipUnavailableWaveTrack()) return;
       cancelRecovery();
-      if (auto && hasNext(state)) return void start(state.queue, state.index + 1, true);
+      if (auto && !onWave() && hasNext(state)) return void start(state.queue, state.index + 1, true);
       if (!navigator.onLine) { if (state.phase !== 'paused') recoverStream(a); a.pause(); return; }
       set({ phase: 'error', error: errorMessage(e) });
       finishFade();
@@ -698,6 +756,7 @@ export function listen(track: ListenTrack, queue?: readonly ListenTrack[], conte
 }
 
 function startList(track: ListenTrack, queue?: readonly ListenTrack[], context?: string, origin?: LaunchOrigin) {
+  consecutiveWaveSkips = 0;
   listContext = context ?? routeContext();
   listLaunch = newLaunch(listContext, origin);
   const list = queue?.some((t) => t.ref === track.ref) ? queue : [track];
@@ -1022,9 +1081,13 @@ function resume() {
   const a = audio;
   const track = state.track;
   if (!a || !track) return;
-  if (state.phase === 'error' || a.error) return start(state.queue, state.index, false, state.position);
+  if (state.phase === 'error' || a.error) {
+    consecutiveWaveSkips = 0;
+    return start(state.queue, state.index, false, state.position);
+  }
   if (state.phase === 'ended') return start(state.queue, state.index);
   set({ phase: state.info || state.position ? 'loading' : 'resolving' });
+  if (!state.position) armWaveStart(a);
   play(a);
 }
 

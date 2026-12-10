@@ -707,9 +707,14 @@ async def test_owned_track_plays_the_library_file(env, monkeypatch):
     async with session_scope() as s:
         from sqlalchemy import update
 
-        await s.execute(update(Track).values(nd_song_id="nd7"))
+        await s.execute(update(Track).values(nd_song_id="nd7", deezer_track_id="100"))
+    catalog_lookup = AsyncMock(side_effect=RuntimeError("catalog temporarily unavailable"))
+    monkeypatch.setattr(svc.deezer, "get_track", catalog_lookup)
     r = await c.get("/api/listen", params={"ref": "dz:100"})
     assert r.json()["kind"] == "library" and r.json()["nd_song_id"] == "nd7"
+    r = await c.get(r.json()["stream_url"], headers={"Range": "bytes=0-9"})
+    assert r.status_code == 206 and r.content == AUDIO[:10]
+    catalog_lookup.assert_not_awaited()
 
 
 async def test_library_song_of_a_mix_plays_its_file(env):
