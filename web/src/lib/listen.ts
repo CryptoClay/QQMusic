@@ -1,6 +1,6 @@
 import { reorderQueue } from './playerActions';
 import { recoveryDelay, playbackError } from './playbackRecovery';
-import { uniqueWaveTracks } from './waveQueue';
+import { prioritizeWaveTracks, uniqueWaveTracks, type WaveReadiness } from './waveQueue';
 import { clientStorage, tabStorage } from './storage';
 import { useSyncExternalStore } from 'react';
 import { ApiError, api, errorMessage, isAbort, listenPreviewUrl, listenStreamUrl, request } from '../api/client';
@@ -140,7 +140,7 @@ function set(patch: Partial<ListenState>) {
   for (const fn of subscribers) fn();
 }
 
-function subscribe(fn: () => void) {
+export function subscribeListening(fn: () => void) {
   subscribers.add(fn);
   return () => {
     subscribers.delete(fn);
@@ -154,7 +154,7 @@ export const getListenState = (): ListenState => state;
 
 /** A slice of the listening state; `select` must return a primitive or a stored object (not a new one). */
 export function useListen<T>(select: (s: ListenState) => T): T {
-  return useSyncExternalStore(subscribe, () => select(state));
+  return useSyncExternalStore(subscribeListening, () => select(state));
 }
 
 let audio: HTMLAudioElement | null = null;
@@ -949,7 +949,7 @@ export function registerSmart(hooks: SmartHooks) {
 
 /** The smart shuffle chosen (the last choice of the button); `smart` of the state is whether the playing list has it. */
 export function useSmartChosen(): boolean {
-  return useSyncExternalStore(subscribe, () => smartChosen);
+  return useSyncExternalStore(subscribeListening, () => smartChosen);
 }
 
 /** The Hub did not answer or the session is over: the plain shuffle goes on. */
@@ -1038,18 +1038,25 @@ export function extendQueue(list: readonly ListenTrack[]) {
 
 /** The tracks after the current one are replaced (the Hub picked «Моя волна» anew, `lib/wave.ts`). A queue that ran
  * out meanwhile plays on. */
-export function replaceUpcoming(list: readonly ListenTrack[]) {
+export function replaceUpcoming(list: readonly ListenTrack[], readiness?: ReadonlyMap<string, WaveReadiness>) {
   if (!state.track) return;
   const ended = state.phase === 'ended';
   const history = state.queue.slice(0, state.index + 1);
   if (onWave()) {
-    const upcoming = uniqueWaveTracks([...list, ...state.queue.slice(state.index + 1)], history);
-    set({ queue: [...history, ...upcoming.slice(0, Math.max(list.length, state.queue.length - history.length))] });
+    const old = state.queue.slice(state.index + 1);
+    const candidates = uniqueWaveTracks([...list, ...old], history);
+    const upcoming = (readiness ? prioritizeWaveTracks(candidates, readiness) : candidates)
+      .slice(0, Math.max(list.length, old.length));
+    if (upcoming.length !== old.length || upcoming.some((track, i) => track !== old[i])) {
+      set({ queue: [...history, ...upcoming] });
+    } else if (!ended) return;
   } else {
     set({ queue: [...history, ...list] });
   }
-  if (ended && hasNext(state)) start(state.queue, state.index + 1, true);
-  else if (state.phase !== 'error') prefetchNext();
+  // Only resume an exhausted wave once the next track has passed the check.
+  if (ended && hasNext(state) && (!readiness || readiness.get(state.queue[state.index + 1].ref) === 'ready')) {
+    start(state.queue, state.index + 1, true);
+  } else if (state.phase !== 'error') prefetchNext();
 }
 
 export const hasNext = (s: ListenState) => s.index + 1 < s.queue.length;

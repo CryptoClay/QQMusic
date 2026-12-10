@@ -1,10 +1,10 @@
 import { clientStorage } from './storage';
-import { uniqueWaveTracks } from './waveQueue';
+import { uniqueWaveTracks, type WaveReadiness } from './waveQueue';
 import { useSyncExternalStore } from 'react';
-import { ApiError, api, errorMessage } from '../api/client';
+import { ApiError, api, errorMessage, request } from '../api/client';
 import type { PlayEventIn, WaveOrigin, WaveOut, WaveSeedIn, WaveTrackOut } from '../api/types';
 import { EMBEDDED } from './embedded';
-import { getListenState, listenAll, replaceUpcoming, type ListenTrack } from './listen';
+import { getListenState, listenAll, replaceUpcoming, subscribeListening, type ListenTrack } from './listen';
 import { canPlayAll, canPlayWave, playWave } from './player';
 import { onPlayEvent } from './plays';
 import { toastError } from './ui';
@@ -47,6 +47,12 @@ interface Session {
 let session: Session | null = null;
 let sessionAccount: number | null = null;
 const SESSION_KEY = 'qqmusic-wave-session:';
+let readinessTimer: number | undefined;
+let refillTimer: number | undefined;
+let checking: AbortController | undefined;
+let queueKey = '';
+const waveReadiness = new Map<string, WaveReadiness>();
+const unavailable = new Set<string>();
 let starting: string | null = null; // the seed being started ('' — the user's own wave)
 const subscribers = new Set<() => void>();
 let snapshot: { title: string | null; starting: string | null } = { title: null, starting: null };
@@ -70,6 +76,7 @@ function persistWave() {
 /** Continue the same server session, including events that were still awaiting acknowledgement. */
 export function restoreWave(account: number | null) {
   if (sessionAccount === account) return;
+  resetReadiness();
   session = null;
   sessionAccount = account;
   const st = getListenState();
@@ -83,6 +90,7 @@ export function restoreWave(account: number | null) {
       songs: new Set(Array.isArray(saved?.songs) ? saved.songs.filter((r) => typeof r === 'string') : []),
       pending: Array.isArray(saved?.pending) ? saved.pending.filter((e) => e && typeof e.event_id === 'string') : [],
       inFlight: [], busy: false, again: false };
+    watchUpcoming();
   }
   emit();
 }
@@ -163,7 +171,9 @@ export async function startWave(seed: WaveSeedIn | null | undefined, origin: Wav
     const tracks = uniqueWaveTracks(w.tracks.map(listenTrack));
     // A wave is a new list even when its seed is already playing; listen() would only toggle pause.
     listenAll(tracks, { shuffle: false, context: s.context });
+    resetReadiness();
     session = s;
+    watchUpcoming();
     return true;
   } catch (e) {
     toastError(errorMessage(e));
@@ -173,6 +183,91 @@ export async function startWave(seed: WaveSeedIn | null | undefined, origin: Wav
     emit();
   }
 }
+
+function resetReadiness() {
+  window.clearTimeout(readinessTimer);
+  window.clearTimeout(refillTimer);
+  checking?.abort();
+  checking = undefined;
+  queueKey = '';
+  waveReadiness.clear();
+  unavailable.clear();
+}
+
+function watchUpcoming() {
+  const s = session;
+  const st = getListenState();
+  if (!s || st.context !== s.context || !st.track) return;
+  const refs = st.queue.slice(st.index + 1, st.index + 5).map((t) => t.ref);
+  const key = JSON.stringify([st.index, refs]);
+  if (key === queueKey) return;
+  queueKey = key;
+  const upcoming = new Set(st.queue.slice(st.index + 1).map((track) => track.ref));
+  for (const ref of waveReadiness.keys()) if (!upcoming.has(ref)) waveReadiness.delete(ref);
+  window.clearTimeout(readinessTimer);
+  checking?.abort();
+  checking = undefined;
+  if (refs.length) readinessTimer = window.setTimeout(() => void checkUpcoming(s, refs), 250);
+  else scheduleRefill(s);
+}
+
+async function checkUpcoming(s: Session, refs: string[]) {
+  if (session !== s || getListenState().context !== s.context || !navigator.onLine) return;
+  const ctl = new AbortController();
+  checking = ctl;
+  let delay: number | undefined = 2000;
+  const timeout = window.setTimeout(() => ctl.abort(), 8000);
+  try {
+    const result = await request<Record<string, WaveReadiness>>('POST', '/api/listen/wave-ready', {
+      json: { refs }, signal: ctl.signal,
+    });
+    if (checking !== ctl || session !== s || getListenState().context !== s.context) return;
+    let replaced = false;
+    for (const ref of refs) {
+      const status = result[ref];
+      if (status === 'ready') waveReadiness.set(ref, status);
+      else if (status === 'unavailable') {
+        waveReadiness.delete(ref);
+        unavailable.add(ref);
+        replaced = true;
+      } else waveReadiness.delete(ref);
+    }
+    // Keep only a finite history of unavailable candidates for this wave.
+    while (unavailable.size > 18) unavailable.delete(unavailable.values().next().value!);
+    replaceUpcoming([], readinessForQueue());
+    if (replaced) scheduleRefill(s, 350);
+    if (refs.every((ref) => result[ref] === 'ready')) delay = 12000;
+  } catch (e) {
+    delay = e instanceof ApiError && [401, 403, 404, 405].includes(e.status) ? undefined : RETRY_MS;
+  } finally {
+    window.clearTimeout(timeout);
+    if (checking === ctl) {
+      checking = undefined;
+      if (delay !== undefined && session === s && getListenState().context === s.context && navigator.onLine) {
+        readinessTimer = window.setTimeout(() => void checkUpcoming(s, refs), delay);
+      }
+    }
+  }
+}
+
+function readinessForQueue(): ReadonlyMap<string, WaveReadiness> {
+  const result = new Map(waveReadiness);
+  for (const ref of unavailable) result.set(ref, 'unavailable');
+  return result;
+}
+
+function scheduleRefill(s: Session, delay = RETRY_MS) {
+  window.clearTimeout(refillTimer);
+  refillTimer = window.setTimeout(() => {
+    if (session === s && getListenState().context === s.context && navigator.onLine) void ask();
+  }, delay);
+}
+
+subscribeListening(() => {
+  if (session && (!getListenState().track || getListenState().context !== session.context)) end();
+  else watchUpcoming();
+});
+window.addEventListener('online', () => { queueKey = ''; watchUpcoming(); });
 
 /** The events since the last call and the refs still ahead go to the Hub; its picks replace them. */
 async function ask() {
@@ -189,13 +284,17 @@ async function ask() {
   const st = getListenState();
   const queued = st.queue.slice(st.index + 1).map((t) => t.ref);
   try {
-    const recent = st.queue.slice(Math.max(0, st.index - 49), st.index + 1).map((t) => t.ref);
+    const recent = [...new Set([
+      ...st.queue.slice(Math.max(0, st.index - 31), st.index + 1).map((t) => t.ref),
+      ...unavailable,
+    ])];
     const w = await api.waveNext(s.id, { played, queued, recent });
     if (session !== s || getListenState().context !== s.context) return;
     remember(s, w);
-    if (w.tracks.length) replaceUpcoming(w.tracks.map(listenTrack));
-    else if (w.pending) setTimeout(() => void ask(), RETRY_MS);
+    if (w.tracks.length) replaceUpcoming(w.tracks.map(listenTrack), readinessForQueue());
+    else if (w.pending) scheduleRefill(s);
   } catch (e) {
+    if (session !== s || getListenState().context !== s.context) return;
     if (e instanceof ApiError && e.status === 404) {
       end(); // the session is over (a day without it): the queue plays out
     } else s.pending.unshift(...played); // offline: with the next call
@@ -211,6 +310,7 @@ async function ask() {
 }
 
 function end() {
+  resetReadiness();
   session = null;
   emit();
 }

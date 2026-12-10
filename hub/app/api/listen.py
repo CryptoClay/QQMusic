@@ -52,6 +52,23 @@ async def _choose(ref: str, *, full_only: bool = False, user: User | None = None
         raise HTTPException(e.status, str(e)) from e
 
 
+class WaveReadinessIn(BaseModel):
+    refs: list[str] = Field(max_length=4)
+
+
+@router.post("/wave-ready")
+async def wave_ready(body: WaveReadinessIn, user: User = Depends(current_user)):
+    from app.preparation import check_wave_stream, wave_readiness
+
+    async def check(ref: str) -> bool | None:
+        choice = await _choose(ref, full_only=True, user=user, background=True)
+        return await check_wave_stream(choice)
+
+    if any(not ref or len(ref) > 500 for ref in body.refs):
+        raise HTTPException(422, "Недопустимая ссылка на трек")
+    return JSONResponse(wave_readiness(user.id, body.refs, check), headers={"Cache-Control": "no-store"})
+
+
 @router.get("", response_model=ListenOut)
 async def resolve(ref: str, full: bool = False, user: User = Depends(current_user)):
     """Picks the file; full=1 excludes preview and carries that requirement into stream_url."""

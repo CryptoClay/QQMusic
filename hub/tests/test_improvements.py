@@ -168,3 +168,27 @@ async def test_source_observations_are_sanitized_and_check_is_admin_only(cloud):
         assert (await client.post("/api/listen/prepare", json={"refs": ["a", "b", "c"]})).status_code == 422
     finally:
         _states.clear()
+
+
+async def test_wave_readiness_checks_candidates_in_parallel_and_isolates_users(hub_env, monkeypatch):
+    from app import preparation
+
+    gate = asyncio.Event()
+    monkeypatch.setattr(preparation, "WAVE_CHECK_SECONDS", 0.1)
+
+    async def check(ref):
+        if ref == "slow":
+            await gate.wait()
+        return ref == "ready"
+
+    refs = ["slow", "ready", "broken"]
+    assert preparation.wave_readiness(1, refs, check) == dict.fromkeys(refs, "checking")
+    for _ in range(50):
+        result = preparation.wave_readiness(1, refs, check)
+        if result["ready"] == "ready":
+            break
+        await asyncio.sleep(0.001)
+    assert result == {"slow": "checking", "ready": "ready", "broken": "unavailable"}
+    assert preparation.wave_readiness(2, ["ready"], check) == {"ready": "checking"}
+    await asyncio.sleep(0.12)
+    assert preparation.wave_readiness(1, ["slow"], check) == {"slow": "unavailable"}

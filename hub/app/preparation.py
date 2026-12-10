@@ -1,10 +1,108 @@
 """Bounded queue look-ahead and passive playback preparation status."""
 
 import asyncio
+import time
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import Literal
+
+import httpx
+from fastapi import HTTPException
 
 WARM_BYTES = 64 * 1024 * 1024
 _jobs: dict[int, tuple[list[str], asyncio.Task]] = {}
 _slots = None
+
+WaveStage = Literal["checking", "ready", "unavailable"]
+WAVE_CONCURRENT = 8
+WAVE_PER_USER = 4
+WAVE_LIMIT = 1024
+WAVE_CHECK_SECONDS = 8
+WAVE_READY_SECONDS = 30
+
+
+@dataclass
+class WaveCheck:
+    stage: WaveStage = "checking"
+    expires: float = 0
+    task: asyncio.Task | None = None
+
+
+_wave_checks: dict[tuple[int, str], WaveCheck] = {}
+
+
+def wave_readiness(
+    user_id: int, refs: list[str], check: Callable[[str], Awaitable[bool | None]],
+) -> dict[str, WaveStage]:
+    from app import listen
+
+    now = time.monotonic()
+    for key, entry in list(_wave_checks.items()):
+        if entry.task is None and entry.expires <= now:
+            del _wave_checks[key]
+    active = sum(entry.task is not None for entry in _wave_checks.values())
+    own = sum(entry.task is not None and uid == user_id for (uid, _), entry in _wave_checks.items())
+    result: dict[str, WaveStage] = {}
+    for ref in dict.fromkeys(refs):
+        key = (user_id, ref)
+        entry = _wave_checks.get(key)
+        if entry is None and active < WAVE_CONCURRENT and own < WAVE_PER_USER and len(_wave_checks) < WAVE_LIMIT:
+            entry = _wave_checks[key] = WaveCheck()
+            entry.task = listen._spawn(_check_wave(entry, ref, check), background=True)
+            active += 1
+            own += 1
+        result[ref] = entry.stage if entry else "checking"
+    return result
+
+
+async def _check_wave(entry: WaveCheck, ref: str, check: Callable[[str], Awaitable[bool | None]]) -> None:
+    from app import listen
+
+    try:
+        ready = await asyncio.wait_for(check(ref), WAVE_CHECK_SECONDS)
+    except (listen.ListenError, HTTPException, OSError, httpx.HTTPError):
+        ready = False
+    finally:
+        # A failed task must not occupy a slot indefinitely.
+        entry.stage = "unavailable"
+        entry.expires = time.monotonic() + WAVE_READY_SECONDS
+        entry.task = None
+    if ready:
+        entry.stage = "ready"
+    elif ready is None:
+        entry.stage = "checking"
+        entry.expires = time.monotonic() + 2
+
+
+async def check_wave_stream(choice) -> bool | None:
+    from app import listen
+
+    for path in (choice.path, choice.local):
+        if path is not None and path.is_file() and path.stat().st_size:
+            return True
+    if choice.kind != "full" or not choice.candidate:
+        return False
+    copy = listen._copies.get(choice.ref)
+    if copy and copy.done and copy.have and copy.path.is_file() and listen._same_file(choice.candidate, copy.cand):
+        return True
+    if listen._downloads_only(choice):
+        # The regular queue warmer owns the download and byte budget. Recheck
+        # once it writes a local file instead of starting another download.
+        if job := listen._fetching.get(choice.ref):
+            path = await asyncio.shield(job.task)
+            return path.is_file() and path.stat().st_size > 0
+        return None
+    response, _ = await listen.open_stream(choice, "bytes=0-4095")
+    try:
+        if response.status_code not in (200, 206):
+            return False
+        async for chunk in response.aiter_raw(chunk_size=None):
+            if chunk:
+                prefix = chunk[:64].lstrip().lower()
+                return not prefix.startswith((b"<", b"{", b"["))
+        return False
+    finally:
+        await response.aclose()
 
 
 def status(ref: str) -> dict:
@@ -95,4 +193,8 @@ def reset():
     for _, task in _jobs.values():
         task.cancel()
     _jobs.clear()
+    for entry in _wave_checks.values():
+        if entry.task:
+            entry.task.cancel()
+    _wave_checks.clear()
     _slots = None

@@ -94,3 +94,31 @@ test('logout invalidates the session',async({page})=>{
   await login(page);expect((await page.request.post('/api/auth/logout')).ok()).toBeTruthy();await page.reload();
   await expect(page.getByRole('button',{name:'Войти',exact:true})).toBeVisible();expect((await page.request.get('/api/auth/me')).status()).toBe(401);
 });
+
+
+test('wave replaces a failed source before the next button requests audio', async ({page}) => {
+  const first = {ref:'nd:nd1',nd_song_id:'nd1',title:'Начало волны',artist:'Первый',duration_s:200};
+  const broken = {ref:'nd:missing',nd_song_id:'missing',title:'Сломанный источник',artist:'Второй',duration_s:200};
+  const replacement = {ref:'nd:nd2',nd_song_id:'nd2',title:'Рабочая замена',artist:'Третий',duration_s:200};
+  const streamRefs: string[] = [];
+  page.on('request', request => {
+    const url = new URL(request.url());
+    if (url.pathname === '/api/listen/stream') streamRefs.push(url.searchParams.get('ref') ?? '');
+  });
+  const batch = {session_id:'acceptance-wave',title:'Моя волна',mode:'normal',pending:false};
+  await page.route('**/api/wave/start', route => route.fulfill({json:{...batch,tracks:[first,broken,replacement]}}));
+  await page.route('**/api/wave/acceptance-wave/next', route => route.fulfill({json:{...batch,tracks:[broken,replacement]}}));
+  await audioProbe(page);
+  const errors = await login(page);
+  await page.getByRole('button', {name:'Моя волна: слушать', exact:true}).click();
+  await expect.poll(async () => (await audioState(page))?.time ?? 0).toBeGreaterThan(0.5);
+  await page.goto('/#/player');
+  const queue = page.getByRole('region', {name:'Очередь', exact:true});
+  await expect(queue.getByText('Рабочая замена', {exact:true})).toBeVisible();
+  await expect(queue.getByText('Сломанный источник', {exact:true})).toHaveCount(0, {timeout: 12000});
+  await page.getByRole('button', {name:'Следующий трек', exact:true}).click();
+  await expect.poll(async () => decodeURIComponent((await audioState(page))?.src ?? '')).toContain('ref=nd:nd2');
+  await expect.poll(async () => (await audioState(page))?.time ?? 0).toBeGreaterThan(0.5);
+  expect(streamRefs).not.toContain('nd:missing');
+  expect(errors).toEqual([]);
+});
