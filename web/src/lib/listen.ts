@@ -328,7 +328,7 @@ function el(): HTMLAudioElement {
   a.volume = state.volume;
   attachEffects(a);
   const sync = () => {
-    if (audio !== a || !state.track) return;
+    if (audio !== a) return;
     set({ position: pendingSeek || a.currentTime, duration: Number.isFinite(a.duration) && a.duration > 0 ? a.duration : state.duration });
     const seconds = Math.min(musicSettings().crossfade_s, a.duration * .1);
     if (!stopAfterTrack && !fadingTail && effectsReady(a) && seconds > 0 && !a.paused && state.phase === 'playing' && state.repeat !== 'one' && hasNext(state) && a.duration > 20 && a.duration - a.currentTime <= seconds && a.duration - a.currentTime > .2) {
@@ -349,7 +349,7 @@ function el(): HTMLAudioElement {
   a.addEventListener('durationchange', sync);
   a.addEventListener('play', () => { stopPreview(); pauseNative(); });
   a.addEventListener('playing', () => {
-    if (audio !== a || !state.track) return;
+    if (audio !== a) return;
     cancelRecovery();
     waveHasPlayed = true;
     consecutiveWaveSkips = 0;
@@ -384,7 +384,7 @@ function el(): HTMLAudioElement {
   });
   // the same element plays on: it was unlocked by the first tap, so the next track may start without one
   a.addEventListener('ended', () => {
-    if (audio !== a || !state.track) return;
+    if (audio !== a) return;
     reportEnd(true);
     if (stopAfterTrack) { stopAfterTrack=false;set({phase:'ended'});window.dispatchEvent(new Event('qqmusic:sleep-ended'));return; }
     if (state.repeat === 'one') start(state.queue, state.index, true);
@@ -404,22 +404,6 @@ function el(): HTMLAudioElement {
   window.addEventListener(NATIVE_PLAYING_EVENT, stopListening);
   audio = a;
   return a;
-}
-
-// 10 ms of silence. Start the same media element within the tap, before the wave request.
-const WAVE_SILENCE = 'data:audio/wav;base64,UklGRnQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YVAAAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA==';
-export function primeWavePlayback(): () => void {
-  if (state.track || (playbackGate && !playbackGate())) return () => {};
-  const a = el();
-  a.src = WAVE_SILENCE;
-  resumeEffects();
-  void a.play().catch(() => { /* The normal play button remains available if autoplay is blocked. */ });
-  return () => {
-    if (audio !== a || a.getAttribute('src') !== WAVE_SILENCE) return;
-    a.pause();
-    a.removeAttribute('src');
-    a.load();
-  };
 }
 
 let stopAfterTrack=false;

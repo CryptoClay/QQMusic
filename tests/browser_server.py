@@ -48,6 +48,8 @@ os.environ.update(
     DISABLE_BACKGROUND="true",
     LOG_LEVEL="ERROR",
 )
+from starlette.responses import JSONResponse
+
 from app.db import session_scope
 from app.library.importer import album_reldir, library_abs
 from app.library.tagger import TagData, write_tags
@@ -68,6 +70,22 @@ from app.security import encrypt
 app = create_app()
 original = app.router.lifespan_context
 songs = []
+
+
+@app.middleware("http")
+async def acceptance_wave(request, call_next):
+    if request.method == "POST" and request.headers.get("x-qqmusic-fixture") == "wave-readiness":
+        path = request.url.path
+        if path in {"/api/wave/start", "/api/wave/acceptance-wave/next"}:
+            def track(song_id, title, artist):
+                return {"ref": f"nd:{song_id}", "nd_song_id": song_id, "title": title, "artist": artist, "duration_s": 200}
+
+            upcoming = [track("missing", "Сломанный источник", "Второй"), track("nd2", "Рабочая замена", "Третий")]
+            if path == "/api/wave/start":
+                upcoming.insert(0, track("nd1", "Начало волны", "Первый"))
+            return JSONResponse({"session_id": "acceptance-wave", "title": "Моя волна",
+                                 "mode": "normal", "pending": False, "tracks": upcoming})
+    return await call_next(request)
 
 
 @asynccontextmanager

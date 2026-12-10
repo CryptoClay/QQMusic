@@ -4,7 +4,7 @@ import { useSyncExternalStore } from 'react';
 import { ApiError, api, errorMessage, request } from '../api/client';
 import type { PlayEventIn, WaveOrigin, WaveOut, WaveSeedIn, WaveTrackOut } from '../api/types';
 import { EMBEDDED } from './embedded';
-import { getListenState, listenAll, primeWavePlayback, replaceUpcoming, subscribeListening, type ListenTrack } from './listen';
+import { getListenState, listenAll, replaceUpcoming, subscribeListening, type ListenTrack } from './listen';
 import { canPlayAll, canPlayWave, playWave } from './player';
 import { onPlayEvent } from './plays';
 import { toastError } from './ui';
@@ -155,7 +155,6 @@ function remember(s: Session, w: WaveOut) {
 export async function startWave(seed: WaveSeedIn | null | undefined, origin: WaveOrigin, mode: RadioMode = musicSettings().radio_mode): Promise<boolean> {
   if (starting !== null) return false;
   starting = seedKey(seed);
-  const clearPrime = canPlayWave() ? () => {} : primeWavePlayback();
   emit();
   try {
     const w = await api.waveStart({ seed: seed ?? null, mode, origin, client: EMBEDDED ? 'pwa-app' : 'pwa' });
@@ -181,7 +180,6 @@ export async function startWave(seed: WaveSeedIn | null | undefined, origin: Wav
     toastError(errorMessage(e));
     return false;
   } finally {
-    clearPrime();
     starting = null;
     emit();
   }

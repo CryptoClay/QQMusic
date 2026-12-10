@@ -34,7 +34,7 @@ from app.config import get_settings
 from app.db import session_scope
 from app.events import bus
 from app.imports import apply
-from app.imports.resolve import CatalogDown, resolve_album, resolve_artist, resolve_track
+from app.imports.resolve import CatalogDown, Resolution, resolve_album, resolve_artist, resolve_track
 from app.imports.sources import yandex
 from app.imports.sources.base import ITEM_KIND, AuthPending, Snapshot, SourceError
 from app.jobs.queue import PRIORITY_IMPORT, PermanentError, RetryLater, enqueue, handler, notify, on_final_failure
@@ -368,7 +368,9 @@ async def handle_resolve(job: Job) -> None:
     sem = asyncio.Semaphore(RESOLVE_CONCURRENCY)
     down = False
 
-    async def one(item_id: int, kind: str) -> None:
+    likes: dict[int, Resolution | None] = {}
+
+    async def one(item_id: int, kind: str, *, ordered: bool = False) -> None:
         nonlocal down
         async with sem:
             if down:
@@ -384,16 +386,34 @@ async def handle_resolve(job: Job) -> None:
                     elif kind == "artists":
                         r = await resolve_artist(s, imp.source, it.external_id, raw)
                     elif it.match == "owned" and it.track_id:
-                        return await apply.decide(s, imp, it, kind, None)
+                        r = None
                     else:
                         r = await resolve_track(s, imp.source, it.external_id, raw)
                 except CatalogDown as e:
                     log.warning("import %s: catalog down: %s", import_id, e)
                     down = True
                     return
-                await apply.decide(s, imp, it, kind, r)
+                if ordered:
+                    likes[item_id] = r
+                else:
+                    await apply.decide(s, imp, it, kind, r)
 
-    await asyncio.gather(*(one(i, k) for i, k in ids))
+    # Match likes concurrently, then insert their jobs in the source's oldest-first order.
+    ordered_likes = [i for i, kind in ids if kind == "likes" and imp.mode == "full"]
+    if ordered_likes:
+        await asyncio.gather(*(one(i, "likes", ordered=True) for i in ordered_likes))
+        async with session_scope() as s:
+            current = await s.get(Import, import_id)
+            if current is None or current.status != "running":
+                return
+            for item_id in ordered_likes:
+                if item_id in likes:
+                    it = await s.get(ImportItem, item_id)
+                    if it is not None and it.status == "pending":
+                        await apply.decide(s, current, it, "likes", likes[item_id])
+            # Subsequent collections reuse the batch created for the likes.
+            imp = current
+    await asyncio.gather(*(one(i, k) for i, k in ids if i not in ordered_likes))
     async with session_scope() as s:
         imp = await s.get(Import, import_id)
         if imp is None or imp.status != "running":
