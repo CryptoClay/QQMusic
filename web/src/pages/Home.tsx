@@ -152,7 +152,7 @@ function Shortcut({ to, title, icon, cover, sub }: { to: string; title: string; 
     <Link to={to} data-reveal className="home-shortcut flex min-h-14 min-w-0 items-center gap-2 rounded-xl bg-white/[.04] px-2 py-2 hover:bg-white/[.08]">
       {cover ? <Cover src={cover} icon={icon} size={36} className="!rounded-lg" /> :
         <span className="home-shortcut-icon grid h-9 w-9 shrink-0 place-items-center rounded-lg"><Icon name={icon} size={18} /></span>}
-      <span className="min-w-0"><span className="block truncate text-sm font-semibold" title={title}>{title}</span>
+      <span className="min-w-0"><span className="line-clamp-2 break-words text-sm font-semibold leading-tight" title={title}>{title}</span>
         {sub && <span className="block text-xs text-muted">{sub}</span>}
       </span>
     </Link>

@@ -73,6 +73,14 @@ async def test_admin_lists_and_retries_only_the_selected_users_failed_downloads(
         assert [j.payload_json for j in await s.scalars(select(Job).where(Job.kind == "download_item"))] == [{"item_id": own_id}]
 
 
+async def test_startup_metrics_accepts_only_operational_fields(care):
+    client = care["user"]
+    body = {"source": "library", "first_audio_ms": 700, "retried": False}
+    response = await client.post("/api/plays/startup", json=body)
+    assert response.status_code == 204 and response.content == b""
+    assert (await client.post("/api/plays/startup", json={**body, "ref": "nd:private"})).status_code == 422
+
+
 def test_playback_metrics_publish_only_closed_days_with_enough_distinct_listeners(monkeypatch):
     from datetime import date, timedelta
 

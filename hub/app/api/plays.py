@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date
 from zoneinfo import ZoneInfoNotFoundError
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -37,15 +37,18 @@ async def events(body: PlayEventsIn, user: User = Depends(current_user),
                          rejected=[PlayEventRejected(**x) for x in r.rejected])
 
 
-@router.post("/api/plays/startup", status_code=204)
-async def startup_metrics(body: playback_metrics.StartupIn, user: User = Depends(current_user)) -> None:
+@router.post("/api/plays/startup", status_code=204, response_class=Response)
+async def startup_metrics(body: playback_metrics.StartupIn, user: User = Depends(current_user)) -> Response:
     playback_metrics.record(user.id, body)
+    return Response(status_code=204)
 
 
 @router.get("/api/plays/recent")
-async def recent_tracks(user: User = Depends(current_user),
+async def recent_tracks(response: Response, user: User = Depends(current_user),
                         s: AsyncSession = Depends(get_session, scope="function")):
     from app.api.medialib import cover_url
+
+    response.headers["Cache-Control"] = "private, no-store"
 
     rows = (await s.scalars(
         select(PlayEvent).where(
@@ -72,9 +75,12 @@ async def recent_tracks(user: User = Depends(current_user),
 
 
 @router.get("/api/plays/summary")
-async def listening_summary(start: date, end: date, timezone: str = "UTC", user: User = Depends(current_user),
+async def listening_summary(start: date, end: date, response: Response, timezone: str = "UTC",
+                            user: User = Depends(current_user),
                             s: AsyncSession = Depends(get_session, scope="function")):
     from app.listening_summary import summary
+
+    response.headers["Cache-Control"] = "private, no-store"
 
     if end < start or (end - start).days > 3660 or end == date.max:
         raise HTTPException(422, "Invalid listening period")

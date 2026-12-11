@@ -370,7 +370,9 @@ async def test_deployed_admin_cannot_read_other_accounts_listening_data(hub):
         response = await client.get(path.format(u=u))
         assert response.status_code == 404, path
         assert "Группа крови" not in response.text
-    assert (await client.get("/api/plays/recent", params={"user_id": u})).json() == []
+    response = await client.get("/api/plays/recent", params={"user_id": u})
+    assert response.json() == []
+    assert response.headers["cache-control"] == "private, no-store"
 
 
 async def test_analysis_harness_is_uncached_read_only_and_offline(hub):
