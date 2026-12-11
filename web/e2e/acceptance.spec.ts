@@ -197,6 +197,13 @@ test('iOS 18 uses an attached system audio element and keeps playing on visibili
     Object.defineProperty(navigator, 'userAgent', {value:'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0_1 like Mac OS X)'});
     const audioSession = Object.assign(new EventTarget(), {type:'auto', state:'active'});
     Object.defineProperty(navigator, 'audioSession', {configurable:true, value:audioSession});
+    // Ports without platform Now Playing still exercise the app's metadata handoff.
+    if (!navigator.mediaSession || typeof MediaMetadata === 'undefined') {
+      Object.defineProperty(navigator, 'mediaSession', {configurable:true, value:{metadata:null, setActionHandler() {}}});
+      Object.defineProperty(window, 'MediaMetadata', {configurable:true, value:class {
+        constructor(data: MediaMetadataInit) { Object.assign(this, data); }
+      }});
+    }
     const play = HTMLMediaElement.prototype.play;
     HTMLMediaElement.prototype.play = function() {
       (window as any).__systemAudioAtPlay = {
