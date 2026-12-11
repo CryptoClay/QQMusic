@@ -195,7 +195,10 @@ export function PlayerRuntime() {
     window.addEventListener('online', wake);
     window.addEventListener('focus', wake);
     window.addEventListener('qqmusic:player-presence', wake);
-    document.addEventListener('visibilitychange', wake);
+    const wakeOnVisibility = () => {
+      if (document.visibilityState === 'visible') wake();
+    };
+    document.addEventListener('visibilitychange', wakeOnVisibility);
     setPlaybackGate(checkSleep);
     const ended = () => cancelSleep();
     window.addEventListener('qqmusic:sleep-ended', ended);
@@ -252,7 +255,7 @@ export function PlayerRuntime() {
       window.removeEventListener('online', wake);
       window.removeEventListener('focus', wake);
       window.removeEventListener('qqmusic:player-presence', wake);
-      document.removeEventListener('visibilitychange', wake);
+      document.removeEventListener('visibilitychange', wakeOnVisibility);
       window.removeEventListener('qqmusic:sleep-ended', ended);
       window.removeEventListener('keydown', keydown);
     };
