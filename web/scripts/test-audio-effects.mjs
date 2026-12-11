@@ -6,9 +6,12 @@ import { stripTypeScriptTypes } from 'node:module';
 test('audio graph applies EQ headroom, AGC, fade ramps and restores flat playback', async () => {
   const timers = [];
   globalThis.window = new EventTarget();
+  globalThis.document = new EventTarget();
+  document.hidden = false;
+  window.clearInterval = (id) => { timers[id - 1] = null; };
   window.setInterval = (fn) => {
     timers.push(fn);
-    return 1;
+    return timers.length;
   };
   globalThis.testPreferences = {
     eq_enabled: true,
@@ -94,7 +97,9 @@ test('audio graph applies EQ headroom, AGC, fade ramps and restores flat playbac
     'const musicSettings=()=>globalThis.testPreferences;',
   );
   const effects = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
-  const audio = { volume: 0.6 };
+  assert.equal(effects.usesNativeAudio('Mozilla/5.0 (iPhone; CPU iPhone OS 16_7_13 like Mac OS X)'), true);
+  assert.equal(effects.usesNativeAudio('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)'), false);
+  const audio = Object.assign(new EventTarget(), { volume: 0.6, paused: false });
   effects.attachEffects(audio);
   effects.attachEffects(audio);
   assert.equal(ctx.sources.length, 1);
@@ -105,9 +110,14 @@ test('audio graph applies EQ headroom, AGC, fade ramps and restores flat playbac
   assert.equal(ctx.sources[0].connections.length, 1);
   effects.fadeLevel(audio, 0, 5);
   assert.deepEqual(ctx.gains[2].gain.ramps.at(-1), { value: 0, time: 15 });
+  assert.equal(timers.length, 0);
   testPreferences.normalization = true;
+  window.dispatchEvent(new Event('qqmusic-audio-settings'));
   timers[0]();
   assert.equal(ctx.gains[1].gain.value, 4);
+  document.hidden = true;
+  document.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(timers[0], null);
   testPreferences.eq_enabled = false;
   testPreferences.normalization = false;
   window.dispatchEvent(new Event('qqmusic-audio-settings'));

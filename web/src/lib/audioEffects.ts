@@ -1,7 +1,14 @@
 import { musicSettings } from './music';
 
 export const EQ_FREQUENCIES = [60, 170, 350, 1000, 3500, 10000];
+/** Older iOS can suspend Web Audio when the screen locks. Keep its HTML audio out of the graph. */
+export function usesNativeAudio(ua = navigator.userAgent): boolean {
+  const ios = /\b(?:iPhone|iPad|iPod)\b.*?\bOS (\d+)[_.]/i.exec(ua);
+  return !!ios && Number(ios[1]) <= 16;
+}
+
 interface Channel {
+  audio: HTMLAudioElement;
   source: MediaElementAudioSourceNode;
   filters: BiquadFilterNode[];
   preamp: GainNode;
@@ -24,7 +31,7 @@ function configure(channel: Channel) {
   if (!s.normalization) channel.normal.gain.setTargetAtTime(1, t, 0.3);
 }
 export function attachEffects(audio: HTMLAudioElement) {
-  if (nodes.has(audio)) return;
+  if (nodes.has(audio) || usesNativeAudio()) return;
   try {
     context ??= new AudioContext();
     const source = context.createMediaElementSource(audio);
@@ -49,6 +56,7 @@ export function attachEffects(audio: HTMLAudioElement) {
     const chain: AudioNode[] = [source, preamp, ...filters, analyser, normal, limiter, fade, context.destination];
     chain.slice(0, -1).forEach((node, i) => node.connect(chain[i + 1]));
     const channel = {
+      audio,
       source,
       filters,
       preamp,
@@ -61,6 +69,8 @@ export function attachEffects(audio: HTMLAudioElement) {
     nodes.set(audio, channel);
     live.add(channel);
     configure(channel);
+    for (const event of ['playing', 'pause', 'ended']) audio.addEventListener(event, updateNormalizationTimer);
+    updateNormalizationTimer();
   } catch {
     /* Browsers without Web Audio keep the ordinary HTML audio path. */
   }
@@ -84,6 +94,8 @@ export function releaseEffects(audio: HTMLAudioElement) {
   const channel = nodes.get(audio);
   if (channel) {
     live.delete(channel);
+    for (const event of ['playing', 'pause', 'ended']) audio.removeEventListener(event, updateNormalizationTimer);
+    updateNormalizationTimer();
     channel.source.disconnect();
     channel.filters.forEach((f) => f.disconnect());
     channel.preamp.disconnect();
@@ -93,10 +105,26 @@ export function releaseEffects(audio: HTMLAudioElement) {
     channel.limiter.disconnect();
   }
 }
-window.addEventListener('qqmusic-audio-settings', () => live.forEach(configure));
-window.setInterval(() => {
-  if (!context || context.state !== 'running' || !musicSettings().normalization) return;
+let normalizationTimer: number | undefined;
+function updateNormalizationTimer() {
+  const active = !document.hidden && musicSettings().normalization && [...live].some(({ audio }) => !audio.paused);
+  if (active && normalizationTimer === undefined) normalizationTimer = window.setInterval(normalize, 250);
+  else if (!active && normalizationTimer !== undefined) {
+    window.clearInterval(normalizationTimer);
+    normalizationTimer = undefined;
+  }
+}
+
+window.addEventListener('qqmusic-audio-settings', () => {
+  live.forEach(configure);
+  updateNormalizationTimer();
+});
+document.addEventListener('visibilitychange', updateNormalizationTimer);
+
+function normalize() {
+  if (!context || context.state !== 'running') return;
   for (const c of live) {
+    if (c.audio.paused) continue;
     c.analyser.getFloatTimeDomainData(c.samples);
     const rms = Math.sqrt(c.samples.reduce((sum, v) => sum + v * v, 0) / c.samples.length);
     if (rms > 0.005) {
@@ -104,4 +132,4 @@ window.setInterval(() => {
       c.normal.gain.setTargetAtTime(target, context.currentTime, 1.5);
     }
   }
-}, 250);
+}

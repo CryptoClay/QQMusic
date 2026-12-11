@@ -1,5 +1,6 @@
 import { clientStorage } from './storage';
 import { isDesktop } from './desktop';
+import { usesNativeAudio } from './audioEffects';
 
 /** Smoothed-loudness source for the «Моя волна» glow (`components/WaveGlow.tsx`, mounted only by the desktop hero): an
  * `AnalyserNode` on the page player's `<audio>` (`createMediaElementSource`). Once connected, the sound of that element
@@ -15,7 +16,7 @@ import { isDesktop } from './desktop';
 const FLAG = 'qqmusic-wave-audio';
 
 export function loudnessEnabled(): boolean {
-  if (!isDesktop() || typeof AudioContext === 'undefined') return false;
+  if (!isDesktop() || usesNativeAudio() || typeof AudioContext === 'undefined') return false;
   try {
     if (clientStorage.getItem(FLAG) === '0') return false;
   } catch { /* storage unavailable: the default below */ }

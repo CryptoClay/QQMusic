@@ -123,17 +123,26 @@ let state: ListenState = {
   repeat: savedModes.repeat,
 };
 const subscribers = new Set<() => void>();
+let lastMediaPositionAt = 0;
 
 function set(patch: Partial<ListenState>) {
-  const shown = !!state.track;
+  const previous = state;
+  const shown = !!previous.track;
   state = { ...state, ...patch };
   // Time updates are frequent; queue edits and controls must survive an immediate reload.
-  persistListening(Object.keys(patch).some((key) => key !== 'position' && key !== 'duration'));
+  persistListening(previous.queue !== state.queue || previous.index !== state.index ||
+    previous.track !== state.track || listenBusy(previous) !== listenBusy(state) ||
+    previous.shuffle !== state.shuffle || previous.repeat !== state.repeat || previous.smart !== state.smart);
   if (!!state.track !== shown) webPlayerShown(!!state.track);
   if ('mediaSession' in navigator) {
     const ms = navigator.mediaSession;
-    ms.playbackState = state.track ? state.phase === 'playing' ? 'playing' : 'paused' : 'none';
-    if (ms.setPositionState && state.duration > 0 && Number.isFinite(state.duration)) {
+    const changed = previous.phase !== state.phase || previous.track !== state.track;
+    if (changed) ms.playbackState = state.track ? state.phase === 'playing' ? 'playing' : 'paused' : 'none';
+    const now = Date.now();
+    const updatePosition = changed || previous.duration !== state.duration ||
+      Math.abs(previous.position - state.position) > 2 || now - lastMediaPositionAt >= 1000;
+    if (ms.setPositionState && updatePosition && state.duration > 0 && Number.isFinite(state.duration)) {
+      lastMediaPositionAt = now;
       try { ms.setPositionState({ duration: state.duration, playbackRate: 1, position: Math.min(state.duration, Math.max(0, state.position)) }); } catch { /* browser support varies */ }
     }
   }
@@ -148,7 +157,7 @@ export function subscribeListening(fn: () => void) {
 }
 
 /** The page's own player is playing or about to (a reload would cut the sound). */
-export const listenBusy = () => !!state.track && (state.phase === 'playing' || state.phase === 'resolving' || state.phase === 'loading');
+export const listenBusy = (s = state) => !!s.track && (s.phase === 'playing' || s.phase === 'resolving' || s.phase === 'loading');
 
 export const getListenState = (): ListenState => state;
 
@@ -814,19 +823,22 @@ interface SavedSession {
 }
 
 function persistListening(force = false) {
-  if (sessionAccount === null || (!force && Date.now() - lastSaved < 1000)) return;
+  const now = Date.now();
+  if (sessionAccount === null || (!force && now - lastSaved < 10_000)) return;
+  lastSaved = now; // Rate-limit attempts even when the browser quota has been exhausted.
   try {
     const key = SESSION_KEY + sessionAccount;
     if (!state.track) clientStorage.removeItem(key);
     else {
+      const indices = new Map<ListenTrack, number>();
+      if (unshuffled) state.queue.forEach((track, i) => { if (!indices.has(track)) indices.set(track, i); });
       const saved: SavedSession = {
         version: 1, queue: [...state.queue], index: state.index, context: state.context, launch: listLaunch,
         position: state.position, autoplay: listenBusy(), shuffle: state.shuffle, smart: state.smart, repeat: state.repeat,
-        originalOrder: unshuffled?.map((t) => state.queue.indexOf(t)).filter((i) => i >= 0) ?? null,
+        originalOrder: unshuffled?.flatMap((t) => { const i = indices.get(t); return i === undefined ? [] : [i]; }) ?? null,
       };
       clientStorage.setItem(key, JSON.stringify(saved));
     }
-    lastSaved = Date.now();
   } catch { /* Playback remains available when storage is full or disabled. */ }
 }
 

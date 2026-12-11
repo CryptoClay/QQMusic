@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api } from '../api/client';
 import type { NdAlbumOut, NdArtistOut, NdSongOut } from '../api/types';
 import { playAll, TrackRow } from '../components/catalog';
@@ -98,12 +98,16 @@ export function ListActions({ tracks, context, children }: { tracks: readonly Nd
   );
 }
 
-function SongList({ tracks, extra }: { tracks: readonly NdSongOut[]; extra?: (t: NdSongOut, i: number) => Parameters<typeof TrackRow>[0]['menuExtra'] }) {
+function SongList({ tracks, queue = tracks, extra }: {
+  tracks: readonly NdSongOut[];
+  queue?: readonly NdSongOut[];
+  extra?: (t: NdSongOut, i: number) => Parameters<typeof TrackRow>[0]['menuExtra'];
+}) {
   return (
     <ul>
       {tracks.map((t, i) => (
         <li key={`${t.ref}:${i}`}>
-          <TrackRow track={t} queue={tracks} link={false} showAlbum menuExtra={extra?.(t, i)} />
+          <TrackRow track={t} queue={queue} link={false} showAlbum menuExtra={extra?.(t, i)} />
         </li>
       ))}
     </ul>
@@ -125,6 +129,8 @@ function Hero({ cover, round, title, sub, right }: { cover?: string | null; roun
 
 // --- pages -------------------------------------------------------------------------------------------------
 
+const LIKED_PAGE_SIZE = 50;
+
 export function LikedPage() {
   const res = useAsync((s) => api.ndLiked(s), []);
   useSmartPage('liked', null);
@@ -145,11 +151,21 @@ export function LikedPage() {
     };
   }, [res.reload]);
   const [q, setQ] = useState('');
+  const [page, setPage] = useState(1);
+  const listStart = useRef<HTMLDivElement>(null);
   const songs = res.data?.songs ?? [];
   const shown = useMemo(() => {
     const needle = q.trim().toLocaleLowerCase('ru');
     return needle ? songs.filter((t) => `${t.title} ${t.artist} ${t.album_title ?? ''}`.toLocaleLowerCase('ru').includes(needle)) : songs;
   }, [songs, q]);
+  const pageCount = Math.max(1, Math.ceil(shown.length / LIKED_PAGE_SIZE));
+  const visiblePage = Math.min(page, pageCount);
+  const start = (visiblePage - 1) * LIKED_PAGE_SIZE;
+  const move = (delta: number) => {
+    setPage(visiblePage + delta);
+    listStart.current?.focus({ preventScroll: true });
+    listStart.current?.scrollIntoView({ block: 'start' });
+  };
 
   return (
     <div>
@@ -165,10 +181,20 @@ export function LikedPage() {
           <ListActions tracks={shown} context="liked" />
           {songs.length > 8 && (
             <div className="px-4 pb-2">
-              <input className="input" type="search" placeholder="Найти среди понравившихся" aria-label="Найти среди понравившихся" value={q} onChange={(e) => setQ(e.target.value)} />
+              <input className="input" type="search" placeholder="Найти среди понравившихся" aria-label="Найти среди понравившихся" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} />
             </div>
           )}
-          <SongList tracks={shown} />
+          <div ref={listStart} tabIndex={-1} className="scroll-mt-20 focus:outline-none">
+            {shown.length ? <SongList tracks={shown.slice(start, start + LIKED_PAGE_SIZE)} queue={shown} /> :
+              <Empty icon="search" title="Треки не найдены" />}
+          </div>
+          {pageCount > 1 && <nav aria-label="Страницы понравившихся" className="flex items-center justify-between gap-2 px-4 py-4">
+            <Button small className="!min-h-11" disabled={visiblePage === 1} onClick={() => move(-1)}>Назад</Button>
+            <span className="text-center text-xs tabular-nums text-muted" aria-live="polite">
+              {start + 1}–{Math.min(start + LIKED_PAGE_SIZE, shown.length)} из {shown.length}
+            </span>
+            <Button small className="!min-h-11" disabled={visiblePage === pageCount} onClick={() => move(1)}>Дальше</Button>
+          </nav>}
           {!q && <AlbumRow title="Альбомы" albums={res.data?.albums ?? []} rowKey="liked:albums" />}
           {!q && (res.data?.artists.length ?? 0) > 0 && (
             <section aria-label="Исполнители">

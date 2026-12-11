@@ -149,3 +149,42 @@ test('settings navigate without the router hash and keep keyboard controls acces
   );
   expect(errors).toEqual([]);
 });
+
+
+test('a large favorites collection keeps bounded DOM rows and the full playback queue', async ({page}) => {
+  await page.setExtraHTTPHeaders({'x-qqmusic-fixture':'large-favorites'});
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'userAgent', {value:'Mozilla/5.0 (iPhone; CPU iPhone OS 16_7_13 like Mac OS X)'});
+    if (typeof AudioContext !== 'undefined') {
+      const prototype = AudioContext.prototype;
+      const original = prototype.createMediaElementSource;
+      prototype.createMediaElementSource = function (element) {
+        (window as any).__graphCalls = ((window as any).__graphCalls ?? 0) + 1;
+        return original.call(this, element);
+      };
+    }
+  });
+  await audioProbe(page);
+  const errors = await login(page);
+  await page.goto('/#/liked');
+  await expect(page.getByText('1458 треков', {exact:true})).toBeVisible();
+  await expect(page.locator('main ul > li')).toHaveCount(50);
+  const pagination = page.getByRole('navigation', {name:'Страницы понравившихся'});
+  await pagination.getByRole('button', {name:'Дальше'}).click();
+  await expect(page.getByText('Избранное №0051', {exact:true})).toBeVisible();
+  const search = page.getByRole('searchbox', {name:'Найти среди понравившихся'});
+  await search.fill('1458');
+  await expect(page.locator('main ul > li')).toHaveCount(1);
+  await expect(page.getByText('Избранное №1458', {exact:true})).toBeVisible();
+  await search.fill('');
+  await page.getByRole('button', {name:'Слушать «Избранное №0001»', exact:true}).click();
+  await expect.poll(async () => (await audioState(page))?.time ?? 0).toBeGreaterThan(0.5);
+  expect(await page.evaluate(() => (window as any).__graphCalls ?? 0)).toBe(0);
+  await page.goto('/#/player');
+  const queue = page.getByRole('region', {name:'Очередь', exact:true});
+  await expect(queue.getByText('Далее: 1457', {exact:true})).toBeVisible();
+  await expect(queue.locator('li[data-queue-index]')).toHaveCount(80);
+  await queue.getByRole('button', {name:'Дальше', exact:true}).click();
+  await expect(queue.getByText('Избранное №0081', {exact:true})).toBeVisible();
+  expect(errors).toEqual([]);
+});

@@ -73,8 +73,17 @@ songs = []
 
 
 @app.middleware("http")
-async def acceptance_wave(request, call_next):
-    if request.method == "POST" and request.headers.get("x-qqmusic-fixture") == "wave-readiness":
+async def acceptance_fixtures(request, call_next):
+    fixture = request.headers.get("x-qqmusic-fixture")
+    if request.method == "GET" and fixture == "large-favorites" and request.url.path == "/api/nd/liked":
+        tracks = []
+        for i in range(1, 1459):
+            song_id = "nd1" if i == 1 else f"favorite-{i}"
+            tracks.append({"ref": f"nd:{song_id}", "id": song_id, "source": "nd", "nd_song_id": song_id,
+                           "title": f"Избранное №{i:04d}", "artist": "Тестовый исполнитель",
+                           "duration_s": 200, "owned": True})
+        return JSONResponse({"songs": tracks, "albums": [], "artists": []})
+    if request.method == "POST" and fixture == "wave-readiness":
         path = request.url.path
         if path in {"/api/wave/start", "/api/wave/acceptance-wave/next"}:
             def track(song_id, title, artist):

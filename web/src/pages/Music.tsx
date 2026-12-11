@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { request, withQuery } from '../api/client';
 import { MusicTrack } from '../components/MusicTrack';
 import { Button, Empty, ErrorState, Field, Loading, Notice, PageHeader } from '../components/ui';
-import { EQ_FREQUENCIES } from '../lib/audioEffects';
+import { EQ_FREQUENCIES, usesNativeAudio } from '../lib/audioEffects';
 import { useAsync, useDebounced } from '../lib/hooks';
 import { listenAll } from '../lib/listen';
 import { DEFAULT_MUSIC, saveMusic, useMusicSettings, type MusicPreferences } from '../lib/music';
@@ -70,6 +70,9 @@ export function MusicSettingsPage() {
               звука.
             </Notice>
           )}
+          {usesNativeAudio() ? (
+            <Notice>На этой версии iOS веб-плеер использует системное воспроизведение для работы в фоне. Эквалайзер, выравнивание громкости и плавные переходы здесь отключены.</Notice>
+          ) : <>
           <label className="flex items-center gap-3">
             <input
               type="checkbox"
@@ -140,6 +143,7 @@ export function MusicSettingsPage() {
             Переходы между следующими треками очереди. На коротких треках длительность сокращается; при буферизации
             переход может быть короче.
           </p>
+          </>}
         </section>
         <div className="flex flex-wrap gap-2">
           <Button variant="primary" busy={busy} onClick={() => void apply()}>

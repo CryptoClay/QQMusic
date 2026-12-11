@@ -1,14 +1,16 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { getListenState, moveInQueue, playQueueAt, removeFromQueue, useListen } from '../lib/listen';
 import { fmtDuration } from '../lib/format';
-import { Cover, IconButton, cx } from './ui';
+import { Button, Cover, IconButton, cx } from './ui';
 import { TrackMenuButton } from './TrackMenu';
 import { Icon } from './Icon';
 
 const rowIds = new WeakMap<object, number>();
 let nextRow = 0;
 
-export function PlayerQueue() {
+const QUEUE_PAGE_SIZE = 80;
+
+export const PlayerQueue = memo(function PlayerQueue() {
   const queue = useListen((s) => s.queue);
   const index = useListen((s) => s.index);
   const phase = useListen((s) => s.phase);
@@ -18,6 +20,14 @@ export function PlayerQueue() {
   const drag = useRef<{ from: number; to: number; y: number; queue: typeof queue; active: boolean } | null>(null);
   const [over, setOver] = useState<number | null>(null);
   const [announcement, setAnnouncement] = useState('');
+  const [view, setView] = useState<{ index: number; page: number } | null>(null);
+  const pageCount = Math.max(1, Math.ceil(queue.length / QUEUE_PAGE_SIZE));
+  const page = Math.min(view?.index === index ? view.page : Math.floor(index / QUEUE_PAGE_SIZE), pageCount - 1);
+  const start = page * QUEUE_PAGE_SIZE;
+  const movePage = (delta: number) => {
+    cancel();
+    setView({ index, page: page + delta });
+  };
   const occurrences = new Map<number, number>();
   const rowKey = (track: object) => {
     if (!rowIds.has(track)) rowIds.set(track, ++nextRow);
@@ -33,8 +43,8 @@ export function PlayerQueue() {
   useEffect(() => {
     const row = current.current,
       panel = box.current;
-    if (row && panel) panel.scrollTop = Math.max(0, row.offsetTop - panel.offsetTop - 64);
-  }, []);
+    if (panel) panel.scrollTop = row ? Math.max(0, row.offsetTop - panel.offsetTop - 64) : 0;
+  }, [page]);
   return (
     <section ref={box} aria-label="Очередь" className="player-queue min-h-0 overflow-y-auto">
       <div className="sticky top-0 z-10 flex items-center justify-between gap-3 bg-[#202020] px-4 py-4">
@@ -43,6 +53,13 @@ export function PlayerQueue() {
           {onWave ? 'Моя волна' : `Далее: ${Math.max(0, queue.length - index - 1)}`}
         </span>
       </div>
+      {pageCount > 1 && <nav aria-label="Страницы очереди" className="flex items-center justify-between gap-2 px-4 pb-2">
+        <Button small disabled={page === 0} onClick={() => movePage(-1)}>Назад</Button>
+        <span className="text-center text-xs tabular-nums text-muted" aria-live="polite">
+          {start + 1}–{Math.min(start + QUEUE_PAGE_SIZE, queue.length)} из {queue.length}
+        </span>
+        <Button small disabled={page === pageCount - 1} onClick={() => movePage(1)}>Дальше</Button>
+      </nav>}
       <p id="queue-drag-help" className="px-4 pb-2 text-[11px] text-dim">
         Потяните за точки, чтобы изменить порядок. Стрелки на ручке тоже работают.
       </p>
@@ -50,7 +67,9 @@ export function PlayerQueue() {
         {announcement}
       </p>
       <ul className="space-y-1 px-2 pb-3">
-        {queue.map((track, i) => (
+        {queue.slice(start, start + QUEUE_PAGE_SIZE).map((track, offset) => {
+          const i = start + offset;
+          return (
           <li
             key={rowKey(track)}
             data-queue-index={i}
@@ -172,8 +191,9 @@ export function PlayerQueue() {
               className="!h-8 !w-8 !text-muted"
             />
           </li>
-        ))}
+          );
+        })}
       </ul>
     </section>
   );
-}
+});
