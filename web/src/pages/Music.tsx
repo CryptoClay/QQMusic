@@ -3,11 +3,13 @@ import { request, withQuery } from '../api/client';
 import { MusicTrack } from '../components/MusicTrack';
 import { Button, Empty, ErrorState, Field, Loading, Notice, PageHeader } from '../components/ui';
 import { EQ_FREQUENCIES, usesNativeAudio } from '../lib/audioEffects';
+import { backgroundAudioReport } from '../lib/backgroundAudio';
+import { copyText } from '../lib/share';
 import { useAsync, useDebounced } from '../lib/hooks';
 import { listenAll } from '../lib/listen';
 import { DEFAULT_MUSIC, saveMusic, useMusicSettings, type MusicPreferences } from '../lib/music';
 import { Link, enc } from '../lib/router';
-import { attempt } from '../lib/ui';
+import { attempt, toast } from '../lib/ui';
 import { canPlayAll } from '../lib/player';
 
 export function MusicSettingsPage() {
@@ -71,7 +73,15 @@ export function MusicSettingsPage() {
             </Notice>
           )}
           {usesNativeAudio() ? (
-            <Notice>На этой версии iOS веб-плеер использует системное воспроизведение для работы в фоне. Эквалайзер, выравнивание громкости и плавные переходы здесь отключены.</Notice>
+            <>
+              <Notice>На iPhone и iPad для фонового звука используется системный плеер. Эквалайзер, выравнивание громкости и плавные переходы здесь отключены.</Notice>
+              <Button small icon="paste" onClick={async () => {
+                const report = backgroundAudioReport();
+                if (!report) toast('Сначала запустите трек', 'info');
+                else if (await copyText(report)) toast('Диагностика звука скопирована', 'success');
+                else toast('Не удалось скопировать диагностику', 'error');
+              }}>Скопировать диагностику звука</Button>
+            </>
           ) : <>
           <label className="flex items-center gap-3">
             <input

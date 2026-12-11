@@ -189,3 +189,33 @@ test('a large favorites collection keeps bounded DOM rows and the full playback 
   await expect(queue.getByText('Избранное №0081', {exact:true})).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+
+test('iOS 18 uses an attached system audio element and keeps playing on visibility change', async ({page}, testInfo) => {
+  test.skip(testInfo.project.name !== 'webkit-mobile', 'iOS audio path');
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'userAgent', {value:'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0_1 like Mac OS X)'});
+    const audioSession = Object.assign(new EventTarget(), {type:'auto', state:'active'});
+    Object.defineProperty(navigator, 'audioSession', {configurable:true, value:audioSession});
+    const play = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function() {
+      (window as any).__systemAudioAtPlay = {type:audioSession.type, connected:this.isConnected};
+      return play.call(this);
+    };
+  });
+  await audioProbe(page);
+  const errors = await login(page);
+  await playlist(page);
+  await page.getByRole('button',{name:'Слушать', exact:true}).first().click();
+  await expect.poll(async () => (await audioState(page))?.time ?? 0).toBeGreaterThan(0.5);
+  expect(await page.evaluate(() => (window as any).__systemAudioAtPlay)).toEqual({type:'playback', connected:true});
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', {configurable:true, value:'hidden'});
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  const position = (await audioState(page))!.time;
+  await expect.poll(async () => (await audioState(page))?.time ?? 0).toBeGreaterThan(position + 0.3);
+  const report: string[] = await page.evaluate(() => JSON.parse(sessionStorage.getItem('qqmusic-ios-audio-report') ?? '[]'));
+  expect(report.some(entry => entry.includes('visibilitychange hidden active') && entry.includes('session=playback'))).toBeTruthy();
+  expect(errors).toEqual([]);
+});

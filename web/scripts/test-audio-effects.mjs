@@ -98,7 +98,10 @@ test('audio graph applies EQ headroom, AGC, fade ramps and restores flat playbac
   );
   const effects = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
   assert.equal(effects.usesNativeAudio('Mozilla/5.0 (iPhone; CPU iPhone OS 16_7_13 like Mac OS X)'), true);
-  assert.equal(effects.usesNativeAudio('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)'), false);
+  assert.equal(effects.usesNativeAudio('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0_1 like Mac OS X)'), true);
+  assert.equal(effects.usesNativeAudio('Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X)'), true);
+  assert.equal(effects.usesNativeAudio('Mozilla/5.0 (Macintosh; Intel Mac OS X)', 'MacIntel', 5), true);
+  assert.equal(effects.usesNativeAudio('Mozilla/5.0 (Macintosh; Intel Mac OS X)', 'MacIntel', 0), false);
   const audio = Object.assign(new EventTarget(), { volume: 0.6, paused: false });
   effects.attachEffects(audio);
   effects.attachEffects(audio);

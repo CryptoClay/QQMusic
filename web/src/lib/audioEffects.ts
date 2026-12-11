@@ -1,10 +1,13 @@
 import { musicSettings } from './music';
 
 export const EQ_FREQUENCIES = [60, 170, 350, 1000, 3500, 10000];
-/** Older iOS can suspend Web Audio when the screen locks. Keep its HTML audio out of the graph. */
-export function usesNativeAudio(ua = navigator.userAgent): boolean {
-  const ios = /\b(?:iPhone|iPad|iPod)\b.*?\bOS (\d+)[_.]/i.exec(ua);
-  return !!ios && Number(ios[1]) <= 16;
+/** Keep iOS streaming in the system media player, including iPadOS desktop site mode. */
+export function usesNativeAudio(
+  ua = navigator.userAgent,
+  platform = navigator.platform,
+  touchPoints = navigator.maxTouchPoints,
+): boolean {
+  return /\b(?:iPhone|iPad|iPod)\b/i.test(ua) || (platform === 'MacIntel' && touchPoints > 1);
 }
 
 interface Channel {

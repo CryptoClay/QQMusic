@@ -10,7 +10,8 @@ import { hubEvents } from './events';
 import { toast } from './ui';
 import { NATIVE_PLAYING_EVENT, canPlayAll, pauseNative, webPlayerShown } from './player';
 import { listeningAccount, newEventId, newLaunch, playEvent, routeContext, type Launch } from './plays';
-import { attachEffects, effectsReady, fadeLevel, releaseEffects, resumeEffects } from './audioEffects';
+import { attachEffects, effectsReady, fadeLevel, releaseEffects, resumeEffects, usesNativeAudio } from './audioEffects';
+import { claimBackgroundAudio, installBackgroundAudio, recordBackgroundAudio, releaseBackgroundAudio } from './backgroundAudio';
 import { musicSettings } from './music';
 
 /** Listening to catalog tracks before downloading them, in the page itself (one `<audio>`): the Hub picks the
@@ -137,7 +138,7 @@ function set(patch: Partial<ListenState>) {
   if ('mediaSession' in navigator) {
     const ms = navigator.mediaSession;
     const changed = previous.phase !== state.phase || previous.track !== state.track;
-    if (changed) ms.playbackState = state.track ? state.phase === 'playing' ? 'playing' : 'paused' : 'none';
+    if (changed) ms.playbackState = state.track ? listenBusy(state) ? 'playing' : 'paused' : 'none';
     const now = Date.now();
     const updatePosition = changed || previous.duration !== state.duration ||
       Math.abs(previous.position - state.position) > 2 || now - lastMediaPositionAt >= 1000;
@@ -335,7 +336,8 @@ function el(): HTMLAudioElement {
   const a = new Audio();
   a.preload = 'auto';
   a.volume = state.volume;
-  attachEffects(a);
+  if (usesNativeAudio()) installBackgroundAudio(a);
+  else attachEffects(a);
   const sync = () => {
     if (audio !== a) return;
     set({ position: pendingSeek || a.currentTime, duration: Number.isFinite(a.duration) && a.duration > 0 ? a.duration : state.duration });
@@ -423,12 +425,16 @@ export function playListening(){resume();}
 
 function play(a: HTMLAudioElement) {
   if (playbackGate && !playbackGate()) return;
+  claimBackgroundAudio(a);
   resumeEffects();
   // NotAllowedError (no user gesture): wait for the play button; AbortError: a newer track or a pause won.
   const source = a.src;
   a.play().catch((e: unknown) => {
     if (audio !== a || a.src !== source) return;
-    if ((e as Error)?.name === 'NotAllowedError') { cancelRecovery(); finishFade(); set({ phase: 'paused' }); }
+    if ((e as Error)?.name === 'NotAllowedError') {
+      recordBackgroundAudio(a, 'play-not-allowed');
+      cancelRecovery(); finishFade(); set({ phase: 'paused' });
+    }
   });
 }
 
@@ -1116,6 +1122,7 @@ export function pause() {
   if (recovering && state.phase === 'error') { set({ phase: 'paused', error: null }); return; }
   finishFade();
   if (!audio || !state.track || state.phase === 'error' || state.phase === 'ended') return;
+  recordBackgroundAudio(audio, 'pause-command');
   audio.pause();
   set({ phase: 'paused' });
 }
@@ -1149,10 +1156,12 @@ export function stopListening() {
   window.clearTimeout(prepareTimer);
   pendingSeek = 0;
   if (audio) {
+    recordBackgroundAudio(audio, 'stop-command');
     audio.pause();
     audio.removeAttribute('src');
     audio.load();
   }
+  releaseBackgroundAudio();
   unshuffled = null;
   smartHooks?.end();
   set({ track: null, queue: [], index: 0, info: null, error: null, phase: 'paused', position: 0, duration: 0, smart: false });
