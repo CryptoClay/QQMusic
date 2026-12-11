@@ -561,8 +561,8 @@ async def test_admin_user_list_with_spending_and_songs(env):
     assert m["ai_cost_30d_usd"] == pytest.approx(0.0035)
     assert (m["downloads_done"], m["downloads_failed"], m["downloads_active"], m["tracks_added"]) == (2, 1, 1, 1)
     assert m["invite_note"] == "Анна" and m["name"] == "Анна" and m["in_hub"]
-    assert m["starred_songs"] == 0 and m["playlists"] == 1 and m["last_seen_at"]
-    assert by["admin"]["starred_songs"] == 2 and by["admin"]["is_admin"]
+    assert m["starred_songs"] is None and m["playlists"] is None and m["last_seen_at"]
+    assert by["admin"]["starred_songs"] is None and by["admin"]["is_admin"]
     # boris never opened the Hub: Navidrome's data only
     p = by["boris"]
     assert p["id"] is None and not p["in_hub"] and p["name"] == "Борис"
@@ -573,7 +573,8 @@ async def test_admin_user_list_with_spending_and_songs(env):
     d = (await env["admin"].get(f"/api/admin/users/{m['id']}")).json()
     assert [x["requests"] for x in d["ai_months"]] == [2, 1]
     assert [x["kind"] for x in d["ai_recent"]] == ["chat", "images", "chat"]
-    assert len(d["recent_downloads"]) == 4 and d["recent_downloads"][0]["title"] == "Группа крови"
+    assert d["recent_downloads"] == []
+    assert "Группа крови" not in str(d)
     assert (await env["admin"].get("/api/admin/users/999")).status_code == 404
     # the admin token is reused, not fetched for every call
     assert env["nd"]["logins"] == 1

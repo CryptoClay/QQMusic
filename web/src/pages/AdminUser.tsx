@@ -4,10 +4,6 @@ import type { AdminUserDetailOut } from '../api/types';
 import { Button, ErrorState, Loading, PageHeader, Segmented } from '../components/ui';
 import { setQuery } from '../lib/insights';
 import { useRoute } from '../lib/router';
-import { ListeningTab } from './insights/Listening';
-import { MapTab } from './insights/MapTab';
-import { MixesTab, WavesTab } from './insights/Recs';
-import { TasteTab } from './insights/Taste';
 import { downloadStatusLabel, fmtDate, fmtWhen, providerLabel, sourceFailureLabels } from '../lib/format';
 import { useAsync } from '../lib/hooks';
 import { attempt, toast } from '../lib/ui';
@@ -17,11 +13,6 @@ import { lastActivity, UserBadges } from './Admin';
 const TABS = [
   { value: 'overview', label: 'Обзор' },
   { value: 'failures', label: 'Ошибки загрузки' },
-  { value: 'listening', label: 'Прослушивания' },
-  { value: 'taste', label: 'Вкус' },
-  { value: 'map', label: 'Карта' },
-  { value: 'mixes', label: 'Миксы' },
-  { value: 'waves', label: 'Волна' },
 ] as const;
 
 type TabKey = (typeof TABS)[number]['value'];
@@ -57,16 +48,6 @@ export function AdminUserPage({ id }: { id: number }) {
       <div key={tab} data-reveal>
         {tab === 'failures' ? (
           <DownloadFailures userId={id} onRetry={() => res.reload(true)} />
-        ) : tab === 'listening' ? (
-          <ListeningTab userId={id} />
-        ) : tab === 'taste' ? (
-          <TasteTab userId={id} />
-        ) : tab === 'map' ? (
-          <MapTab userId={id} />
-        ) : tab === 'mixes' ? (
-          <MixesTab userId={id} />
-        ) : tab === 'waves' ? (
-          <WavesTab userId={id} />
         ) : res.loading ? (
           <Loading />
         ) : res.error || !u ? (
@@ -81,8 +62,6 @@ export function AdminUserPage({ id }: { id: number }) {
 
 type FailedDownload = {
   id: number;
-  title: string | null;
-  artist: string | null;
   provider: string | null;
   reason: string | null;
   status: string;
@@ -132,7 +111,7 @@ function DownloadFailures({ userId, onRetry }: { userId: number; onRetry: () => 
             <input type="checkbox" className="mt-1 shrink-0 accent-accent" checked={selected.includes(item.id)} disabled={busy}
               onChange={(e) => setSelected(e.target.checked ? [...selected, item.id] : selected.filter((id) => id !== item.id))} />
             <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
-              <span className="block text-sm font-medium">{item.title || 'Без названия'}{item.artist ? ` · ${item.artist}` : ''}</span>
+              <span className="block text-sm font-medium">Загрузка №{item.id}</span>
               <span className="mt-0.5 block text-xs text-muted">
                 {item.reason ? (sourceFailureLabels[item.reason] ?? downloadStatusLabel(item.status)) : downloadStatusLabel(item.status)}
               </span>
@@ -154,7 +133,7 @@ function OverviewTab({ u }: { u: AdminUserDetailOut }) {
   return (
     <div className="grid items-start gap-4 px-4 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
       <section data-reveal className="qq-account-panel min-w-0 overflow-hidden" aria-labelledby="account-downloads">
-        <h2 id="account-downloads" className="px-4 pb-2 pt-4 font-semibold">Последние загрузки</h2>
+        <h2 id="account-downloads" className="px-4 pb-2 pt-4 font-semibold">Загрузки</h2>
         <dl className="grid grid-cols-3 divide-x divide-line border-b border-line px-2 py-3">
           <ActivityCount label="Скачано" value={u.downloads_done} />
           <ActivityCount label="В очереди" value={u.downloads_active} />
@@ -163,21 +142,6 @@ function OverviewTab({ u }: { u: AdminUserDetailOut }) {
         <div className="border-b border-line px-3 py-1">
           <Button small variant="ghost" onClick={() => setQuery({ tab: 'failures' })}>Ошибки загрузки</Button>
         </div>
-        {u.recent_downloads.length ? (
-          <ul className="text-sm">
-            {u.recent_downloads.map((d, i) => (
-              <li key={i} className="flex min-h-12 items-center gap-3 border-b border-line/60 px-4 py-2 last:border-0">
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate">{d.title || '—'}</span>
-                  <span className="block truncate text-xs text-muted">
-                    {[d.artist, fmtWhen(d.created_at)].filter(Boolean).join(' · ')}
-                  </span>
-                </span>
-                <span className="max-w-[35%] text-right text-xs text-muted">{downloadStatusLabel(d.status)}</span>
-              </li>
-            ))}
-          </ul>
-        ) : <p className="px-4 py-3 text-sm text-muted">Загрузок пока нет.</p>}
       </section>
 
       <div className="space-y-4">
@@ -198,8 +162,6 @@ function OverviewTab({ u }: { u: AdminUserDetailOut }) {
           <dl className="text-sm">
             <Row k="Добавлено в библиотеку" v={u.tracks_added} />
             <Row k="Загружено своих файлов" v={u.uploads} />
-            <Row k="Понравилось" v={u.starred_songs ?? '—'} />
-            <Row k="Плейлисты" v={u.playlists ?? '—'} />
           </dl>
         </section>
       </div>

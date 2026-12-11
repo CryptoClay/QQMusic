@@ -1,5 +1,5 @@
 import { reorderQueue } from './playerActions';
-import { beginPlaybackDiagnostic, playbackDiagnostic } from './playbackDiagnostics';
+import { beginPlaybackDiagnostic, playbackDiagnostic, resetPlaybackDiagnostics } from './playbackDiagnostics';
 import { recoveryDelay, playbackError } from './playbackRecovery';
 import { prioritizeWaveTracks, uniqueWaveTracks, type WaveReadiness } from './waveQueue';
 import { clientStorage, tabStorage } from './storage';
@@ -523,6 +523,7 @@ function skipUnavailableWaveTrack(): boolean {
     : -1;
   if (ready === -1 && waveStartTimer === undefined) return false;
   consecutiveWaveSkips++;
+  playbackDiagnostic('Ошибка');
   toast(`«${state.track.title}» сейчас недоступен. Включаем следующий трек.`);
   reportEnd(false, true);
   start(state.queue, ready === -1 ? state.index + 1 : ready);
@@ -686,7 +687,7 @@ function start(queue: readonly ListenTrack[], index: number, position = 0, autop
   api.listen(track.ref, ctl.signal).then(
     (info) => {
       if (resolving !== ctl) return;
-      playbackDiagnostic('Источник выбран', info.kind === 'library' ? 'library' : 'external');
+      playbackDiagnostic('Источник выбран', info.kind === 'library' ? 'library' : 'external', info.provider);
       set({ info, duration: info.kind === 'preview' ? (info.duration_s ?? 30) : state.duration });
       reportStart();
     },
@@ -702,6 +703,7 @@ function start(queue: readonly ListenTrack[], index: number, position = 0, autop
       if (state.phase === 'resolving' && skipUnavailableWaveTrack()) return;
       cancelRecovery();
       if (!navigator.onLine) { if (state.phase !== 'paused') recoverStream(a); a.pause(); return; }
+      playbackDiagnostic('Ошибка');
       set({ phase: 'error', error: errorMessage(e) });
       finishFade();
       a.pause();
@@ -931,6 +933,7 @@ function persistListening(force = false) {
 export function restoreListening(account: number | null) {
   if (sessionAccount === account) return;
   if (sessionAccount !== null) stopListening();
+  resetPlaybackDiagnostics();
   sessionAccount = account;
   if (account === null || canPlayAll()) return;
   try {

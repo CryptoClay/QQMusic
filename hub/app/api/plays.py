@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import plays
+from app import playback_metrics, plays
 from app.api.schemas import DislikeIn, DislikeOut, PlayEventRejected, PlayEventsIn, PlayEventsOut
 from app.auth import current_user
 from app.db import get_session
@@ -35,6 +35,11 @@ async def events(body: PlayEventsIn, user: User = Depends(current_user),
             await listened(user.id, ref)
     return PlayEventsOut(accepted=r.accepted, duplicates=r.duplicates,
                          rejected=[PlayEventRejected(**x) for x in r.rejected])
+
+
+@router.post("/api/plays/startup", status_code=204)
+async def startup_metrics(body: playback_metrics.StartupIn, user: User = Depends(current_user)) -> None:
+    playback_metrics.record(user.id, body)
 
 
 @router.get("/api/plays/recent")

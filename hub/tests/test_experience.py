@@ -34,6 +34,8 @@ async def test_profile_pins_merge_edits_and_migrate_only_once(care):
     assert (await client.put(path, json={"initial": ["legacy"]})).json()["ids"] == ["other-device"]
     assert (await client.get("/api/music/preferences")).json()["prefer_original"]
     assert (await care["admin"].get(path)).json() == {"ids": [], "initialized": False}
+    assert (await client.get("/api/experience/home")).json()["pinned_playlist_ids"] == ["other-device"]
+    assert (await care["admin"].get("/api/experience/home")).json()["pinned_playlist_ids"] == []
 
 
 async def test_admin_lists_and_retries_only_the_selected_users_failed_downloads(care):
@@ -60,7 +62,8 @@ async def test_admin_lists_and_retries_only_the_selected_users_failed_downloads(
     data = listing.json()
     assert data["total"] == 1
     item, = data["items"]
-    assert (item["id"], item["title"], item["reason"], item["provider"]) == (own_id, "Свой трек", "tls", "soundcloud")
+    assert (item["id"], item["reason"], item["provider"]) == (own_id, "tls", "soundcloud")
+    assert "title" not in item and "artist" not in item
     assert item["updated_at"]
     assert (await admin.post(f"{path}/retry", json={"ids": [own_id, other_id]})).status_code == 404
     assert (await admin.post(f"{path}/retry", json={"ids": [own_id]})).json() == {"queued": 1, "skipped": 0}
@@ -68,6 +71,26 @@ async def test_admin_lists_and_retries_only_the_selected_users_failed_downloads(
     async with session_scope() as s:
         assert (await s.get(DownloadItem, other_id)).status == "failed"
         assert [j.payload_json for j in await s.scalars(select(Job).where(Job.kind == "download_item"))] == [{"item_id": own_id}]
+
+
+def test_playback_metrics_publish_only_closed_days_with_enough_distinct_listeners(monkeypatch):
+    from datetime import date, timedelta
+
+    from app import playback_metrics as metrics
+
+    day = date(2026, 3, 1)
+    monkeypatch.setattr(metrics, "_days", {})
+    monkeypatch.setattr(metrics, "_today", lambda: day)
+    for uid in range(1, 6):
+        for _ in range(4):
+            metrics.record(uid, metrics.StartupIn(source="library", first_audio_ms=900, retried=False))
+    for _ in range(20):
+        metrics.record(1, metrics.StartupIn(source="soundcloud", retried=True))
+    assert metrics.previous_day()["sources"] == []
+    day += timedelta(days=1)
+    assert metrics.previous_day()["sources"] == [
+        {"source": "library", "mean_ms": 1000, "retry_pct": 0, "failure_pct": 0},
+    ]
 
 
 async def test_home_never_exposes_other_devices_or_playlists(care):
@@ -128,7 +151,7 @@ async def test_server_admin_only_and_never_returns_secret_exception_text(care, m
     r = await care["admin"].get("/api/experience/server")
     assert r.status_code == 200, r.text
     assert r.json()["failures"][0]["reason"] == "forbidden"
-    assert r.json()["failures"][0]["title"] == "Song"
+    assert "title" not in r.json()["failures"][0] and "artist" not in r.json()["failures"][0]
     assert "secret-token" not in r.text and str(care["music"]) not in r.text
     assert r.json()["downloads"]["failed"] == 1
     assert len(r.json()["disks"]) == 2

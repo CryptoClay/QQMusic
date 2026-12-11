@@ -1,5 +1,4 @@
-"""Admin insights (INSIGHTS.md 7): song weights, launches and listening statistics of every user. Read-only: no
-writes, no network (the embedder's facets only), every answer `Cache-Control: no-store`."""
+"""Test-only transport for the internal recommendation analysis helpers."""
 
 from __future__ import annotations
 

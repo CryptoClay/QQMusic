@@ -138,8 +138,6 @@ export function AdminPage() {
         )}
         <nav data-reveal className="mt-5 grid gap-2 sm:grid-cols-3" aria-label="Администрирование">
           <InsightLink to="/admin/server" icon="refresh" title="Состояние сервера" />
-          <InsightLink to="/admin/insights" icon="history" title="Аналитика" />
-          <InsightLink to="/admin/taste" icon="heart" title="Веса треков" />
         </nav>
       </div>
 

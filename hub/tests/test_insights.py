@@ -87,7 +87,7 @@ def write_config(tmp_path, text: str) -> None:
 @pytest.fixture
 async def hub(hub_env, db_file, tmp_path, monkeypatch):
     """The app, its users (admin, anna, boris, qa — the QA account left out of the totals) and clients."""
-    from app.api import insights
+    from tests import insights_harness as insights
     from app.db import dispose, init_engine, session_scope
     from app.main import create_app
     from app.matching.normalize import fingerprint
@@ -111,13 +111,19 @@ async def hub(hub_env, db_file, tmp_path, monkeypatch):
                                            ("Би-2", "Полковнику", "ndM", "200", 200)):
             s.add(Track(uid=str(uuid.uuid4()), path=f"{artist}/{title}.mp3", nd_song_id=nd, artist=artist, title=title,
                         duration_s=dur, deezer_track_id=dz, fingerprint=fingerprint(artist, title)))
-    app = create_app()
+    from fastapi import FastAPI
+
+    public_app = create_app()
+    app = FastAPI()
+    app.include_router(insights.router)
     transport = httpx.ASGITransport(app=app)
     clients = {}
     for name in ("admin", "anna"):
         clients[name] = httpx.AsyncClient(transport=transport, base_url="http://hub.test",
                                           cookies={"hm_session": tokens[name]})
-    yield {"ids": ids, "admin": clients["admin"], "user": clients["anna"], "tmp": tmp_path}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=public_app), base_url="http://hub.test",
+                                 cookies={"hm_session": tokens["admin"]}) as deployed:
+        yield {"ids": ids, "admin": clients["admin"], "user": clients["anna"], "deployed": deployed, "tmp": tmp_path}
     for c in clients.values():
         await c.aclose()
     await dispose()
@@ -355,7 +361,19 @@ PATHS = ["/api/admin/insights/overview", "/api/admin/users/{u}/listening", "/api
          "/api/admin/users/{u}/waves", "/api/admin/waves/w1"]
 
 
-async def test_every_path_is_admin_only_uncached_read_only_and_offline(hub):
+async def test_deployed_admin_cannot_read_other_accounts_listening_data(hub):
+    await listeners(hub["ids"])
+    client = hub["deployed"]
+    u = hub["ids"]["anna"]
+    assert (await client.get("/api/auth/me")).json()["is_admin"]
+    for path in [*PATHS, "/api/admin/users/{u}/taste/map"]:
+        response = await client.get(path.format(u=u))
+        assert response.status_code == 404, path
+        assert "Группа крови" not in response.text
+    assert (await client.get("/api/plays/recent", params={"user_id": u})).json() == []
+
+
+async def test_analysis_harness_is_uncached_read_only_and_offline(hub):
     from app.db import engine
 
     await listeners(hub["ids"])

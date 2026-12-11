@@ -347,3 +347,58 @@
     transform: none !important;
   }
 }
+
+
+/* The launch cards share a baseline, with artwork placed outside the text column. */
+.home-launch-grid > section { min-height: 138px; }
+.home-continue {
+  border: 1px solid #f6a1972c;
+  background: radial-gradient(ellipse at 100% 0, #613746 0, #342027 54%, #231b22 100%);
+}
+.home-continue .home-action {
+  background: #ffd1bf;
+  color: #351d20;
+}
+.home-continue .home-action:hover { background: #ffe4d8; }
+.home-frequency {
+  border: 1px solid #81eec92e;
+  background: radial-gradient(ellipse at 98% 25%, #1f574b 0, #163b34 42%, #172a29 78%);
+  box-shadow: none;
+}
+.home-frequency-bars {
+  position: absolute;
+  z-index: -1;
+  right: 2%;
+  top: 10%;
+  bottom: 10%;
+  width: 48%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(3px, .8vw, 7px);
+  transform: rotate(-11deg);
+  opacity: .38;
+  pointer-events: none;
+}
+.home-frequency-bars span {
+  flex: 1;
+  max-width: 7px;
+  border-radius: 8px;
+  background: linear-gradient(#c3f5d6, #38856f);
+}
+.home-shortcut-icon { background: #30252c; color: #ffad9e; }
+.home-quick-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (min-width: 850px) {
+  .home-launch-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .home-launch-grid > section { min-height: 170px; }
+  .home-quick-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@keyframes home-frequency-meter {
+  from { transform: scaleY(.45); }
+  to { transform: scaleY(1); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .home-frequency[data-playing='true'] .home-frequency-bars span {
+    animation: home-frequency-meter 1.3s ease-in-out infinite alternate;
+  }
+}

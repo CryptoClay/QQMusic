@@ -1,71 +1,34 @@
-import { AmbientArt } from './AmbientArt';
 import { toggle, useListen } from '../lib/listen';
 import { canWave, startWave, useWave } from '../lib/wave';
 import { Icon } from './Icon';
 import { Spinner } from './ui';
 
+const heights = [21, 39, 27, 61, 76, 45, 100, 71, 48, 92, 62, 69, 42, 60, 31, 49, 26, 38, 19];
+
 export function WaveHero() {
   const { title, starting } = useWave();
   const wave = useListen((s) => !!s.track && s.context.startsWith('wave:'));
   const phase = useListen((s) => s.phase);
-  if (!canWave())
-    return (
-      <div className="flex min-h-56 items-center rounded-2xl bg-[#292624] p-6 text-sm text-muted">
-        Моя волна пока недоступна.
-      </div>
-    );
+  if (!canWave()) return null;
   const busy = starting === '';
   const on = wave && title === 'Моя волна';
   const running = on && (phase === 'playing' || phase === 'loading' || phase === 'resolving');
-  const caption = busy
-    ? 'Подбираем первые треки…'
-    : running
-      ? 'Подстраивается под каждый пропуск и ♥'
-      : on
-        ? 'На паузе — продолжим с того же места'
-        : 'Музыка под ваш вкус и новые открытия';
-  const label = busy
-    ? 'Моя волна: запускаем'
-    : running
-      ? 'Моя волна: пауза'
-      : on
-        ? 'Моя волна: продолжить'
-        : 'Моя волна: слушать';
+  const label = busy ? 'Моя волна: запускаем' : running ? 'Моя волна: пауза' : on ? 'Моя волна: продолжить' : 'Моя волна: слушать';
   return (
-    <section
-      className={`home-frequency relative isolate flex min-h-[330px] overflow-hidden rounded-3xl p-6 text-white sm:min-h-[360px] sm:p-8 ${running ? 'is-playing' : ''}`}
-    >
-      <AmbientArt variant="wave" />
-      <div className="relative z-10 flex max-w-[85%] flex-col items-start sm:max-w-[70%]">
-        <span className="inline-flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[.24em] text-[#a6f2e6]">
-          <span className="home-live-dot" aria-hidden="true" />
-          QQMusic / Моя волна
-        </span>
-        <h2 className="mt-7 text-4xl font-bold leading-[1.05] tracking-tight sm:text-5xl">
-          Твоя
-          <br />
-          частота
-        </h2>
-        <p className="mt-4 max-w-56 text-sm leading-relaxed text-[#d4dfde]" role="status">
-          {caption}
-        </p>
-        <button
-          type="button"
-          onClick={() => (on ? toggle() : void startWave(null, 'home_card'))}
-          disabled={starting !== null}
-          aria-label={label}
-          className="home-wave-button mt-7 inline-flex min-h-12 items-center gap-3 rounded-full bg-[#ff9349] py-3 pl-4 pr-6 text-sm font-bold text-[#291406] transition hover:bg-[#ffa86d] disabled:opacity-70"
-        >
-          {busy ? <Spinner size={19} /> : running ? <Icon name="pause" size={19} /> : <Icon name="play" size={19} />}{' '}
-          {running ? 'Пауза' : on ? 'Продолжить' : 'Поймать волну'}
-        </button>
+    <section className="home-frequency relative isolate flex flex-col items-start justify-center overflow-hidden rounded-3xl p-4 sm:p-6"
+      data-playing={on && phase === 'playing'} aria-labelledby="home-frequency-title">
+      <div className="home-frequency-bars" aria-hidden="true">
+        {heights.map((height, index) => <span key={index} style={{ height: `${height}%`, animationDelay: `${-index * 0.12}s` }} />)}
       </div>
-      <span
-        aria-hidden="true"
-        className="absolute bottom-6 right-6 text-[10px] uppercase tracking-[.2em] text-white/40"
-      >
-        На одной волне с тобой
-      </span>
+      <h2 id="home-frequency-title" className="text-xl font-bold tracking-tight text-[#cef6e7] sm:text-2xl">Твоя частота</h2>
+      <p className="mt-0.5 text-sm text-[#b4d5c9]" role="status">
+        {busy ? 'Подбираем первые треки…' : running ? 'Моя волна играет' : 'Моя волна'}
+      </p>
+      <button type="button" aria-label={label} disabled={starting !== null} onClick={() => on ? toggle() : void startWave(null, 'home_card')}
+        className="home-wave-button mt-3 inline-flex min-h-11 items-center gap-2 rounded-full bg-[#c4f5df] px-4 text-sm font-bold text-[#112c22] hover:bg-[#e3faed] disabled:opacity-70">
+        {busy ? <Spinner size={16} /> : <Icon name={running ? 'pause' : 'play'} size={17} />}
+        {running ? 'Пауза' : on ? 'Продолжить волну' : 'Включить волну'}
+      </button>
     </section>
   );
 }

@@ -25,10 +25,6 @@ import { SessionContext } from './lib/session';
 import { matchPath, navigate, useRoute, type Route } from './lib/router';
 import { AdminPage } from './pages/Admin';
 import { AdminUserPage } from './pages/AdminUser';
-import { TasteMatrixPage } from './pages/insights/Matrix';
-import { InsightsOverviewPage } from './pages/insights/Overview';
-import { MixDetailPage, WaveDetailPage } from './pages/insights/Recs';
-import { TrackWeightPage } from './pages/insights/Track';
 import { AlbumPage } from './pages/Album';
 import { ArtistPage } from './pages/Artist';
 import { DownloadDetailPage } from './pages/DownloadDetail';
@@ -125,11 +121,6 @@ const ROUTES: RouteDef[] = [
   ['/shares', 'more', (_,r) => <SharesPage key={r.full} collectionId={r.query.get('collection') ?? undefined} trackRef={r.query.get('track')??undefined} trackTitle={r.query.get('title')??undefined}/>],
   ['/admin', 'more', () => <AdminPage />],
   ['/admin/user/:id', 'more', (p) => <AdminUserPage key={p.id} id={Number(p.id)} />],
-  ['/admin/insights', 'more', () => <InsightsOverviewPage />],
-  ['/admin/taste', 'more', () => <TasteMatrixPage />],
-  ['/admin/user/:id/track', 'more', (p) => <TrackWeightPage key={p.id} userId={Number(p.id)} />],
-  ['/admin/mix/:id', 'more', (p) => <MixDetailPage key={p.id} id={Number(p.id)} />],
-  ['/admin/wave/:sid', 'more', (p) => <WaveDetailPage key={p.sid} sid={p.sid} />],
   ['/share', null, () => <SharePage />],
 ];
 

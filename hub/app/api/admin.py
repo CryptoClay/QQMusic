@@ -16,7 +16,6 @@ from app import accounts
 from app.api.community import PRIVATE
 from app.api.downloads import BatchRetryIn, retry_selected
 from app.api.schemas import (
-    AdminDownloadOut,
     AdminUserDetailOut,
     AdminUserOut,
     AdminUsersOut,
@@ -25,7 +24,7 @@ from app.api.schemas import (
     InviteIn,
     InviteOut,
 )
-from app.auth import admin_user, user_navidrome
+from app.auth import admin_user
 from app.db import get_session
 from app.library.navidrome import NavidromeAdmin
 from app.models import AiUsage, DownloadItem, Invite, Track, Upload, User, utcnow
@@ -64,20 +63,6 @@ async def _nd_users() -> list[dict]:
         return []
 
 
-async def _nd_counts(user: User) -> tuple[int | None, int | None]:
-    """(♥ songs, playlists) of the user, from Navidrome as that user."""
-    nd = user_navidrome(user)
-    try:
-        starred, playlists = await asyncio.wait_for(asyncio.gather(nd.get_starred2(), nd.get_playlists()),
-                                                    timeout=ND_TIMEOUT_S)
-        return len(starred.get("song") or []), len(playlists)
-    except Exception as e:
-        log.warning("navidrome counts for %s failed: %s", user.nd_username, e)
-        return None, None
-    finally:
-        await nd.aclose()
-
-
 async def _stats(s: AsyncSession, user_ids: list[int]) -> dict[int, dict[str, Any]]:
     out: dict[int, dict[str, Any]] = defaultdict(dict)
     if not user_ids:
@@ -113,23 +98,23 @@ async def _stats(s: AsyncSession, user_ids: list[int]) -> dict[int, dict[str, An
     return out
 
 
-def _user_out(user: User, stats: dict[str, Any], nd: dict | None, counts: tuple[int | None, int | None]) -> dict:
+def _user_out(user: User, stats: dict[str, Any], nd: dict | None) -> dict:
     return dict(
         id=user.id, username=user.nd_username, name=(nd or {}).get("name") or "", is_admin=user.is_admin,
         in_hub=True, created_at=user.created_at, last_seen_at=user.last_seen_at,
         player_seen_at=_nd_time((nd or {}).get("lastAccessAt")), google_email=user.google_email, email=user.email,
-        starred_songs=counts[0], playlists=counts[1], **stats,
+        **stats,
     )
 
 
 @router.get("/users", response_model=AdminUsersOut)
 async def users(_: User = Depends(admin_user), s: AsyncSession = Depends(get_session, scope="function")):
     hub_users = list((await s.execute(select(User).order_by(User.id))).scalars())
-    nd_users, counts = await asyncio.gather(_nd_users(), asyncio.gather(*(_nd_counts(u) for u in hub_users)))
+    nd_users = await _nd_users()
     nd_by_name = {str(u.get("userName", "")).lower(): u for u in nd_users}
     stats = await _stats(s, [u.id for u in hub_users])
-    out = [AdminUserOut(**_user_out(u, stats.get(u.id, {}), nd_by_name.pop(u.nd_username.lower(), None), c))
-           for u, c in zip(hub_users, counts, strict=True)]
+    out = [AdminUserOut(**_user_out(u, stats.get(u.id, {}), nd_by_name.pop(u.nd_username.lower(), None)))
+           for u in hub_users]
     # Navidrome users who never opened the Hub: the admin sees them too (the player works without the Hub)
     out += [AdminUserOut(id=None, username=u.get("userName", ""), name=u.get("name") or "",
                          is_admin=bool(u.get("isAdmin")), in_hub=False, created_at=_nd_time(u.get("createdAt")),
@@ -157,8 +142,7 @@ async def user_download_failures(user_id: int, response: Response, offset: int =
                             .order_by(DownloadItem.updated_at.desc(), DownloadItem.id.desc()).offset(offset).limit(30))
     result = []
     for item in items:
-        query = item.query_json.get("query") or item.query_json
-        result.append({"id": item.id, "title": query.get("title"), "artist": query.get("artist"),
+        result.append({"id": item.id,
                        "provider": item.provider, "reason": reason(item.error or "") if item.error else None,
                        "status": item.status, "updated_at": item.updated_at})
     return {"total": total, "items": result}
@@ -175,7 +159,7 @@ async def user_detail(user_id: int, _: User = Depends(admin_user), s: AsyncSessi
     user = await s.get(User, user_id)
     if user is None:
         raise HTTPException(404, "Нет такого пользователя")
-    nd_users, counts = await asyncio.gather(_nd_users(), _nd_counts(user))
+    nd_users = await _nd_users()
     nd = next((u for u in nd_users if str(u.get("userName", "")).lower() == user.nd_username.lower()), None)
     stats = (await _stats(s, [user.id])).get(user.id, {})
     month = func.strftime("%Y-%m", AiUsage.created_at)
@@ -186,14 +170,7 @@ async def user_detail(user_id: int, _: User = Depends(admin_user), s: AsyncSessi
                          created_at=r.created_at)
               for r in (await s.execute(select(AiUsage).where(AiUsage.user_id == user.id)
                                         .order_by(AiUsage.id.desc()).limit(20))).scalars()]
-    downloads = []
-    for d in (await s.execute(select(DownloadItem).where(DownloadItem.user_id == user.id)
-                              .order_by(DownloadItem.id.desc()).limit(15))).scalars():
-        q = (d.query_json or {}).get("query") or {}
-        downloads.append(AdminDownloadOut(artist=q.get("artist") or "", title=q.get("title") or "", status=d.status,
-                                          created_at=d.created_at))
-    return AdminUserDetailOut(**_user_out(user, stats, nd, counts), ai_months=months, ai_recent=recent,
-                              recent_downloads=downloads)
+    return AdminUserDetailOut(**_user_out(user, stats, nd), ai_months=months, ai_recent=recent)
 
 
 async def _invite_out(s: AsyncSession, inv: Invite) -> InviteOut:

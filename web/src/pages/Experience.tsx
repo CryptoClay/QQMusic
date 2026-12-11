@@ -3,21 +3,11 @@ import { request } from '../api/client';
 import { Button, ErrorState, PageHeader, SectionTitle, Spinner } from '../components/ui';
 import { useAsync } from '../lib/hooks';
 import { Link, navigate } from '../lib/router';
-import { resumeRemote } from '../lib/listen';
-import type { Snapshot } from '../lib/community';
-import { fmtDuration, fmtSize, fmtWhen, plural, sourceFailureLabels } from '../lib/format';
+import { fmtDate, fmtSize, fmtWhen, providerLabel, sourceFailureLabels } from '../lib/format';
 import { useHubEvent } from '../lib/events';
 import { attempt } from '../lib/ui';
 import { usePwaInstall } from '../lib/pwa';
 import { canWave, startWave } from '../lib/wave';
-
-interface PersonalHome {
-  welcome_done: boolean;
-  resume: Snapshot | null;
-  playlists: { id: number; name: string; count: number }[];
-  requests_pending: number;
-}
-const loadHome = (signal: AbortSignal) => request<PersonalHome>('GET', '/api/experience/home', { signal });
 
 export function WelcomePage() {
   const [choice, setChoice] = useState<string>();
@@ -57,102 +47,6 @@ export function WelcomePage() {
         </p>
       </div>
     </div>
-  );
-}
-
-export function PersonalHomeSections() {
-  const res = useAsync(loadHome, []);
-  useHubEvent('community', () => res.reload(true));
-  useEffect(() => {
-    const wake = () => res.reload(true);
-    window.addEventListener('focus', wake);
-    return () => window.removeEventListener('focus', wake);
-  }, [res.reload]);
-  const d = res.data;
-  if (!d)
-    return res.error ? (
-      <div className="px-4">
-        <ErrorState text="Не удалось загрузить ваши устройства и плейлисты" onRetry={() => res.reload()} />
-      </div>
-    ) : null;
-  const current = d.resume?.queue[d.resume.index];
-  return (
-    <>
-      {!d.welcome_done && (
-        <div className="mx-4 mt-4 rounded-xl border border-accent/40 bg-accent/10 p-4">
-          <h2 className="font-semibold">С чего начать?</h2>
-          <p className="mt-1 text-sm text-muted">Настройте любимых исполнителей и познакомьтесь с сервисом.</p>
-          <Link className="mt-3 inline-block text-accent underline" to="/welcome">
-            Знакомство с QQMusic
-          </Link>
-        </div>
-      )}
-      {d.resume && current && (
-        <section
-          className="mx-4 mt-4 rounded-xl border border-line bg-surface p-4"
-          aria-label="Продолжить прослушивание"
-        >
-          <p className="text-xs text-muted">
-            {d.resume.label} · {fmtWhen(d.resume.updated_at)}
-          </p>
-          <h2 className="mt-1 truncate font-semibold">
-            {current.artist} — {current.title}
-          </h2>
-          <p className="text-sm text-muted">
-            {fmtDuration(d.resume.position)} · {d.resume.queue.length}{' '}
-            {plural(d.resume.queue.length, ['трек', 'трека', 'треков'])} в очереди
-          </p>
-          <div className="mt-3 flex flex-wrap items-center gap-4">
-            <Button
-              variant="primary"
-              onClick={() => {
-                resumeRemote(d.resume!.queue, d.resume!.index, d.resume!.position);
-                navigate('/player');
-              }}
-            >
-              Продолжить
-            </Button>
-            <Link to="/resume" className="text-sm text-muted underline">
-              Все устройства
-            </Link>
-          </div>
-        </section>
-      )}
-      {!!d.playlists.length && (
-        <section>
-          <SectionTitle
-            right={
-              <Link to="/community-playlists" className="text-sm text-muted">
-                Все
-              </Link>
-            }
-          >
-            Слушаете вместе
-          </SectionTitle>
-          <div className="grid gap-2 px-4 sm:grid-cols-2 lg:grid-cols-3">
-            {d.playlists.map((p) => (
-              <Link
-                key={p.id}
-                to={`/community-playlist/${p.id}`}
-                className="min-w-0 rounded-xl border border-line bg-surface p-4 hover:bg-hover"
-              >
-                <span className="block truncate font-semibold">{p.name}</span>
-                <span className="text-xs text-muted">
-                  {p.count} {plural(p.count, ['трек', 'трека', 'треков'])}
-                </span>
-              </Link>
-            ))}
-          </div>
-        </section>
-      )}
-      {!!d.requests_pending && (
-        <p className="px-4 pt-4 text-sm text-muted">
-          <Link className="underline" to="/requests">
-            Ваши заявки в работе: {d.requests_pending}
-          </Link>
-        </p>
-      )}
-    </>
   );
 }
 
@@ -213,13 +107,14 @@ interface ServerOverview {
   downloads: Record<string, number>;
   jobs: Record<string, number>;
   active: number;
+  playback?: { day: string; sources: { source: string; mean_ms: number | null; retry_pct: number; failure_pct: number }[] };
   sources: {
     name: string;
     search?: { ok: boolean; at: string };
     audio?: { ok: boolean; at: string };
     last_issue?: { reason: string; at: string };
   }[];
-  failures: { id: number; title: string; artist: string; reason: string; updated_at: string }[];
+  failures: { id: number; provider: string | null; reason: string; updated_at: string }[];
 }
 export function ServerPage() {
   const res = useAsync((s) => request<ServerOverview>('GET', '/api/experience/server', { signal: s }), []);
@@ -275,6 +170,16 @@ export function ServerPage() {
                 </section>
               ))}
             </div>
+            <SectionTitle>Запуск воспроизведения</SectionTitle>
+            <section className="mx-4 rounded-xl bg-surface p-4 text-sm" aria-label="Запуск воспроизведения">
+              <p className="mb-3 text-muted">За {fmtDate(d.playback?.day) || "прошедшие сутки"} (UTC). Сводка собрана с последнего запуска Hub.</p>
+              {d.playback?.sources.length ? <ul className="divide-y divide-line">
+                {d.playback.sources.map(row => <li key={row.source} className="flex flex-wrap justify-between gap-2 py-2">
+                  <span className="font-medium">{({ library: 'Библиотека', external: 'Внешние источники', unknown: 'Источник не определён' } as Record<string, string>)[row.source] ?? providerLabel(row.source)}</span>
+                  <span className="text-muted">{row.mean_ms === null ? 'Нет успешных запусков' : `${row.mean_ms / 1000} с до звука`} · повторы {row.retry_pct}% · ошибки {row.failure_pct}%</span>
+                </li>)}
+              </ul> : <p className="text-muted">Пока мало запусков для общей статистики.</p>}
+            </section>
             <SectionTitle>Очередь и задания</SectionTitle>
             <div className="mx-4 rounded-xl bg-surface p-4 text-sm">
               <p>
@@ -324,7 +229,7 @@ export function ServerPage() {
               {d.failures.map((f) => (
                 <li key={f.id} className="p-4 text-sm">
                   <p className="font-semibold">
-                    {f.artist} — {f.title}
+                    Загрузка №{f.id}{f.provider && ` · ${f.provider}`}
                   </p>
                   <p className="text-muted">
                     {sourceFailureLabels[f.reason]} · {fmtWhen(f.updated_at)}

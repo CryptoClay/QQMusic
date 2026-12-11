@@ -9,6 +9,7 @@ from sqlalchemy import func, or_, select, text
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import playback_metrics
 from app.api.community import PRIVATE, role_of
 from app.auth import admin_user, current_user
 from app.budgets import ACTIVE
@@ -71,6 +72,7 @@ async def home(response: Response, user: User = Depends(current_user),
         func.json_extract(CommunityPlaylist.members_json, f'$."{user.id}"').in_(("editor", "listener"))))
         .order_by(CommunityPlaylist.updated_at.desc(), CommunityPlaylist.id.desc()).limit(6)) if role_of(p, user)]
     return {"welcome_done": bool(preferences and preferences.data_json.get("welcome_done")),
+            "pinned_playlist_ids": list((preferences.data_json if preferences else {}).get("profile_pins", []))[:12],
             "resume": {"device": resume.device, "updated_at": resume.updated_at, **resume.data_json} if resume else None,
             "playlists": [{"id": p.id, "name": p.name, "count": len(p.items_json)} for p in playlists[:6]],
             "requests_pending": await s.scalar(select(func.count()).select_from(MusicRequest).where(
@@ -111,7 +113,6 @@ async def server(response: Response, user: User = Depends(admin_user),
     disk_info, navidrome = await asyncio.gather(asyncio.to_thread(disks), _navidrome_ok())
     return {"disks": disk_info, "navidrome": navidrome, "downloads": counts, "jobs": jobs,
             "active": sum(counts.get(status, 0) for status in ACTIVE),
+            "playback": playback_metrics.previous_day(),
             "sources": [{"name": name, **snapshot(name)} for name in svc.providers],
-            "failures": [{"id": item.id, "title": str((item.query_json.get("query") or item.query_json).get("title") or "Без названия")[:512],
-                          "artist": str((item.query_json.get("query") or item.query_json).get("artist") or "")[:512],
-                          "reason": reason(item.error or ""), "updated_at": item.updated_at} for item in failures]}
+            "failures": [{"id": item.id, "provider": item.provider, "reason": reason(item.error or ""), "updated_at": item.updated_at} for item in failures]}

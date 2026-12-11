@@ -21,6 +21,37 @@ test('rapid navigation and async library keep geometry and controls intact',asyn
   expect(await page.locator('.motion-surface').evaluate(e=>getComputedStyle(e).transform)).toBe('none');expect(errors).toEqual([]);
 });
 
+test('home offers import and wave on first visit and shows private resume and pins on return', async ({page}) => {
+  const home = { resume: null, pinned_playlist_ids: [], playlists: [], requests_pending: 0 };
+  let isReturning = false;
+  await page.route('**/api/experience/home', route => route.fulfill({json: isReturning ? {
+    ...home, pinned_playlist_ids: ['1'], resume: {device:'home-test', label:'Ноутбук',
+      queue:[{ref:'nd:nd1', title:'Тестовый трек', artist:'Тестовый исполнитель'}], index:0, position:61},
+  } : home}));
+  await page.route('**/api/playlists', route => route.fulfill({json:[{id:'1', name:'Закреплённый плейлист'}]}));
+  const errors = await login(page);
+  const wave = page.getByRole('button', {name:'Моя волна: слушать', exact:true});
+  const importMusic = page.getByRole('link', {name:'Перенести музыку', exact:true});
+  await expect(wave).toBeVisible();
+  await expect(importMusic).toHaveAttribute('href', /import/);
+  const cards = await page.locator('.home-launch-grid > section').evaluateAll(elements =>
+    elements.map(element => ({top:element.getBoundingClientRect().top, left:element.getBoundingClientRect().left})));
+  expect(cards).toHaveLength(2);
+  if ((page.viewportSize()?.width ?? 0) >= 850) {
+    expect(Math.abs(cards[1].top - cards[0].top)).toBeLessThan(2);
+    expect(cards[1].left).toBeGreaterThan(cards[0].left);
+  } else {
+    expect(cards[1].top).toBeGreaterThan(cards[0].top);
+    expect(Math.abs(cards[1].left - cards[0].left)).toBeLessThan(2);
+  }
+  isReturning = true;
+  await page.reload();
+  await expect(page.getByText('Тестовый исполнитель · 1:01', {exact:true})).toBeVisible();
+  await expect(page.getByRole('link', {name:'Закреплённый плейлист', exact:true})).toBeVisible();
+  await expect(importMusic).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test('playlist rows reveal after data load and remain accessible while scrolling',async({page})=>{
   await page.addInitScript(()=>{
     const original=Element.prototype.animate;(window as any).__reveals=[];
