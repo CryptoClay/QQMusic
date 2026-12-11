@@ -1,20 +1,22 @@
-import type { ReactNode } from 'react';
-import { api } from '../api/client';
+import { useState, type ReactNode } from 'react';
+import { api, request } from '../api/client';
 import type { AdminUserDetailOut } from '../api/types';
-import { ErrorState, Loading, PageHeader, Segmented } from '../components/ui';
+import { Button, ErrorState, Loading, PageHeader, Segmented } from '../components/ui';
 import { setQuery } from '../lib/insights';
 import { useRoute } from '../lib/router';
 import { ListeningTab } from './insights/Listening';
 import { MapTab } from './insights/MapTab';
 import { MixesTab, WavesTab } from './insights/Recs';
 import { TasteTab } from './insights/Taste';
-import { downloadStatusLabel, fmtDate, fmtWhen } from '../lib/format';
+import { downloadStatusLabel, fmtDate, fmtWhen, providerLabel, sourceFailureLabels } from '../lib/format';
 import { useAsync } from '../lib/hooks';
+import { attempt, toast } from '../lib/ui';
 import { useSession } from '../lib/session';
 import { lastActivity, UserBadges } from './Admin';
 
 const TABS = [
   { value: 'overview', label: 'Обзор' },
+  { value: 'failures', label: 'Ошибки загрузки' },
   { value: 'listening', label: 'Прослушивания' },
   { value: 'taste', label: 'Вкус' },
   { value: 'map', label: 'Карта' },
@@ -53,7 +55,9 @@ export function AdminUserPage({ id }: { id: number }) {
         <Segmented<TabKey> label="Разделы" value={tab} options={[...TABS]} onChange={(v) => setQuery({ tab: v === 'overview' ? null : v })} />
       </div>
       <div key={tab} data-reveal>
-        {tab === 'listening' ? (
+        {tab === 'failures' ? (
+          <DownloadFailures userId={id} onRetry={() => res.reload(true)} />
+        ) : tab === 'listening' ? (
           <ListeningTab userId={id} />
         ) : tab === 'taste' ? (
           <TasteTab userId={id} />
@@ -75,6 +79,77 @@ export function AdminUserPage({ id }: { id: number }) {
   );
 }
 
+type FailedDownload = {
+  id: number;
+  title: string | null;
+  artist: string | null;
+  provider: string | null;
+  reason: string | null;
+  status: string;
+  updated_at: string;
+};
+const FAILURES_PAGE_SIZE = 30;
+
+function DownloadFailures({ userId, onRetry }: { userId: number; onRetry: () => void }) {
+  const [offset, setOffset] = useState(0);
+  const [selected, setSelected] = useState<number[]>([]);
+  const [busy, setBusy] = useState(false);
+  const url = `/api/admin/users/${userId}/download-failures`;
+  const res = useAsync((signal) => request<{ items: FailedDownload[]; total: number }>('GET', `${url}?offset=${offset}`, { signal }), [url, offset]);
+  const items = res.data?.items ?? [];
+  const total = res.data?.total ?? 0;
+  const move = (pageOffset: number) => {
+    setSelected([]);
+    setOffset(pageOffset);
+  };
+  const retry = async () => {
+    setBusy(true);
+    try {
+      const result = await attempt(() => request<{ queued: number; skipped: number }>('POST', `${url}/retry`, { json: { ids: selected } }));
+      if (!result) return;
+      toast(result.queued ? `Возвращено в очередь: ${result.queued}${result.skipped ? ` · Пропущено: ${result.skipped}` : ''}` : 'Выбранные загрузки уже обработаны');
+      setSelected([]);
+      res.reload();
+      onRetry();
+    } finally { setBusy(false); }
+  };
+  if (res.loading) return <Loading />;
+  if (res.error) return <ErrorState text={res.error} onRetry={() => res.reload()} />;
+  return (
+    <section className="qq-account-panel mx-4 min-w-0 overflow-hidden" aria-labelledby="account-failures">
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
+        <h2 id="account-failures" className="font-semibold">Ошибки загрузки <span className="text-sm text-muted">· {total}</span></h2>
+        <div className="flex flex-wrap gap-2">
+          {!!items.length && <Button small disabled={busy} onClick={() => setSelected(selected.length === items.length ? [] : items.map((item) => item.id))}>
+            {selected.length === items.length ? 'Снять выбор' : 'Выбрать страницу'}
+          </Button>}
+          <Button small variant="primary" busy={busy} disabled={!selected.length} onClick={() => void retry()}>Повторить{selected.length ? ` · ${selected.length}` : ''}</Button>
+        </div>
+      </header>
+      {items.length > 0 ? <ul>
+        {items.map((item) => <li key={item.id} className="border-b border-line/60 last:border-0">
+          <label className="flex min-h-16 cursor-pointer items-start gap-3 px-4 py-3 hover:bg-hover">
+            <input type="checkbox" className="mt-1 shrink-0 accent-accent" checked={selected.includes(item.id)} disabled={busy}
+              onChange={(e) => setSelected(e.target.checked ? [...selected, item.id] : selected.filter((id) => id !== item.id))} />
+            <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
+              <span className="block text-sm font-medium">{item.title || 'Без названия'}{item.artist ? ` · ${item.artist}` : ''}</span>
+              <span className="mt-0.5 block text-xs text-muted">
+                {item.reason ? (sourceFailureLabels[item.reason] ?? downloadStatusLabel(item.status)) : downloadStatusLabel(item.status)}
+              </span>
+              <span className="mt-0.5 block text-xs text-muted">{item.provider ? providerLabel(item.provider) : 'Источник не определён'} · {fmtWhen(item.updated_at)}</span>
+            </span>
+          </label>
+        </li>)}
+      </ul> : <p className="px-4 py-4 text-sm text-muted">{total ? 'На этой странице больше нет ошибок.' : 'Ошибок загрузки нет.'}</p>}
+      {(offset > 0 || total > FAILURES_PAGE_SIZE) && <nav aria-label="Страницы ошибок загрузки" className="flex items-center justify-between gap-2 border-t border-line p-3">
+        <Button small disabled={busy || !offset} onClick={() => move(Math.max(0, offset - FAILURES_PAGE_SIZE))}>Назад</Button>
+        <span className="text-xs text-muted">Страница {offset / FAILURES_PAGE_SIZE + 1}</span>
+        <Button small disabled={busy || offset + FAILURES_PAGE_SIZE >= total} onClick={() => move(offset + FAILURES_PAGE_SIZE)}>Дальше</Button>
+      </nav>}
+    </section>
+  );
+}
+
 function OverviewTab({ u }: { u: AdminUserDetailOut }) {
   return (
     <div className="grid items-start gap-4 px-4 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
@@ -85,6 +160,9 @@ function OverviewTab({ u }: { u: AdminUserDetailOut }) {
           <ActivityCount label="В очереди" value={u.downloads_active} />
           <ActivityCount label="С ошибкой" value={u.downloads_failed} warning={u.downloads_failed > 0} />
         </dl>
+        <div className="border-b border-line px-3 py-1">
+          <Button small variant="ghost" onClick={() => setQuery({ tab: 'failures' })}>Ошибки загрузки</Button>
+        </div>
         {u.recent_downloads.length ? (
           <ul className="text-sm">
             {u.recent_downloads.map((d, i) => (

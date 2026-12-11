@@ -70,16 +70,20 @@ async def set_control(body: ControlIn, user: User = Depends(current_user),
 @router.post('/retry-batch')
 async def retry_batch(body: BatchRetryIn, user: User = Depends(current_user),
                       s: AsyncSession = Depends(get_session, scope='function')):
-    await s.execute(update(User).where(User.id == user.id).values(last_seen_at=User.last_seen_at))
-    ids = list(dict.fromkeys(body.ids))
-    owned = (await s.execute(select(DownloadItem.id).where(DownloadItem.id.in_(ids), DownloadItem.user_id == user.id))).scalars().all()
+    return await retry_selected(s, user.id, body.ids)
+
+
+async def retry_selected(s: AsyncSession, user_id: int, selected: list[int]):
+    await s.execute(update(User).where(User.id == user_id).values(last_seen_at=User.last_seen_at))
+    ids = list(dict.fromkeys(selected))
+    owned = (await s.execute(select(DownloadItem.id).where(DownloadItem.id.in_(ids), DownloadItem.user_id == user_id))).scalars().all()
     if len(owned) != len(ids):
         raise HTTPException(404, 'Загрузка не найдена')
     running = select(Job.id).where(Job.kind == 'download_item', Job.status == 'running',
                                    func.json_extract(Job.payload_json, '$.item_id') == DownloadItem.id).exists()
     retries = await s.scalar(select(func.count()).select_from(DownloadItem).where(DownloadItem.id.in_(ids),
         DownloadItem.status.in_(("failed", "needs_review")), ~running))
-    await queue_budget(s, user.id, retries or 0)
+    await queue_budget(s, user_id, retries or 0)
     changed = (await s.execute(update(DownloadItem).where(DownloadItem.id.in_(ids),
         DownloadItem.status.in_(('failed', 'needs_review')), ~running)
         .values(status='queued', error=None, progress=0, chosen_candidate_json=None).returning(DownloadItem.id))).scalars().all()
@@ -91,7 +95,7 @@ async def retry_batch(body: BatchRetryIn, user: User = Depends(current_user),
     changed_items = (await s.execute(select(DownloadItem).where(DownloadItem.id.in_(changed)))).scalars().all()
     links = await item_links(s, changed_items)
     for item in changed_items:
-        bus.publish(user.id, 'download', item_out(item, links=links[item.id]).model_dump(mode='json'))
+        bus.publish(user_id, 'download', item_out(item, links=links[item.id]).model_dump(mode='json'))
     notify()
     return {'queued': len(changed), 'skipped': len(ids) - len(changed)}
 

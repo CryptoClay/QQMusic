@@ -111,6 +111,7 @@ async def test_liked_lists_the_newest_like_first(env):
     assert r.status_code == 200, r.text
     d = r.json()
     assert [t["nd_song_id"] for t in d["songs"]] == ["ndZ", "ndK"]
+    assert d["songs"][0]["liked_at"] > d["songs"][1]["liked_at"]
     assert [a["id"] for a in d["albums"]] == ["alK"] and [a["name"] for a in d["artists"]] == ["Кино"]
 
 

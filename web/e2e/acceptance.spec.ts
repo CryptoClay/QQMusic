@@ -191,6 +191,56 @@ test('a large favorites collection keeps bounded DOM rows and the full playback 
 });
 
 
+test('favorites sort, filter downloads and keep the view on returning', async ({page}) => {
+  await page.setExtraHTTPHeaders({'x-qqmusic-fixture':'large-favorites', 'x-qqmusic-filter-fixture':'1'});
+  const errors = await login(page);
+  await page.goto('/#/liked');
+  const sort = page.getByRole('combobox', {name:'Сортировка понравившихся'});
+  const first = page.locator('main ul > li').first();
+  await sort.selectOption('oldest');
+  await expect(first).toContainText('Избранное №1458');
+  await sort.selectOption('artist');
+  await expect(first).toContainText('Альфа');
+  await page.getByRole('checkbox', {name:'Только скачанные'}).check();
+  await expect(first).toContainText('Избранное №0001');
+  const pagination = page.getByRole('navigation', {name:'Страницы понравившихся'});
+  await pagination.getByRole('button', {name:'Дальше'}).click();
+  await expect(first).toContainText('Избранное №0051');
+  await page.goto('/#/library');
+  await page.goto('/#/liked');
+  await expect(first).toContainText('Избранное №0051');
+  await page.reload();
+  await expect(first).toContainText('Избранное №0051');
+  await expect(sort).toHaveValue('artist');
+  await expect(page.getByRole('checkbox', {name:'Только скачанные'})).toBeChecked();
+  expect(errors).toEqual([]);
+});
+
+test('an invited account sees welcome choices and can skip setup', async ({page, playwright}, testInfo) => {
+  const admin = await playwright.request.newContext({baseURL: testInfo.project.use.baseURL});
+  let code: string;
+  try {
+    expect((await admin.post('/api/auth/login', {data:{username:'admin', password:'test'}})).ok()).toBeTruthy();
+    const invite = await admin.post('/api/admin/invites', {data:{}});
+    expect(invite.ok()).toBeTruthy();
+    ({code} = await invite.json());
+  } finally { await admin.dispose(); }
+  await page.goto('/');
+  await page.getByRole('button', {name:'У меня есть код приглашения'}).click();
+  await page.getByLabel('Код приглашения').fill(code);
+  await page.getByLabel('Имя', {exact:true}).fill(`new${Date.now()}`);
+  await page.getByLabel('Пароль', {exact:true}).fill('test-password');
+  await page.getByLabel('Пароль ещё раз', {exact:true}).fill('test-password');
+  await page.getByRole('button', {name:'Создать аккаунт'}).click();
+  await expect(page.getByRole('heading', {name:'Добро пожаловать в QQMusic'})).toBeVisible();
+  for (const name of ['Поймать волну', 'Выбрать исполнителей', 'Перенести музыку']) {
+    await expect(page.getByRole('button', {name, exact:true})).toBeVisible();
+  }
+  await page.getByRole('button', {name:'Пропустить настройку'}).click();
+  await expect(page.getByRole('heading', {name:'Для тебя', exact:true})).toBeVisible();
+  expect((await (await page.request.get('/api/experience/home')).json()).welcome_done).toBe(true);
+});
+
 test('iOS 18 uses an attached system audio element and keeps playing on visibility change', async ({page}, testInfo) => {
   test.skip(testInfo.project.name !== 'webkit-mobile', 'iOS audio path');
   await page.addInitScript(() => {

@@ -1,8 +1,10 @@
 """Account welcome state, personal home shortcuts and passive server overview."""
 import asyncio
 import shutil
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, Response
+from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select, text
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,6 +19,44 @@ from app.services import svc
 from app.source_status import reason, snapshot
 
 router = APIRouter(prefix="/api/experience", tags=["experience"])
+
+
+PlaylistId = Annotated[str, Field(min_length=1, max_length=128)]
+
+
+class ProfilePinsIn(BaseModel):
+    initial: list[PlaylistId] = Field(default_factory=list, max_length=200)
+    playlist_id: PlaylistId | None = None
+    pinned: bool = False
+
+
+@router.get("/profile/pins")
+async def profile_pins(response: Response, user: User = Depends(current_user),
+                       s: AsyncSession = Depends(get_session, scope="function")):
+    response.headers.update(PRIVATE)
+    prefs = await s.get(MusicPreferences, user.id)
+    ids = prefs.data_json.get("profile_pins") if prefs else None
+    return {"ids": ids or [], "initialized": ids is not None}
+
+
+@router.put("/profile/pins")
+async def update_profile_pins(body: ProfilePinsIn, response: Response, user: User = Depends(current_user),
+                              s: AsyncSession = Depends(get_session, scope="function")):
+    response.headers.update(PRIVATE)
+    # Acquire the SQLite write lock before reading so parallel edits merge across devices.
+    await s.execute(insert(MusicPreferences).values(user_id=user.id, data_json={})
+                    .on_conflict_do_nothing(index_elements=["user_id"]))
+    prefs = await s.get(MusicPreferences, user.id)
+    data = prefs.data_json
+    ids = list(dict.fromkeys(data.get("profile_pins", body.initial)))
+    if body.playlist_id:
+        if body.pinned and body.playlist_id not in ids:
+            ids.insert(0, body.playlist_id)
+        elif not body.pinned and body.playlist_id in ids:
+            ids.remove(body.playlist_id)
+    if "profile_pins" in data or body.initial or body.playlist_id:
+        prefs.data_json = {**data, "profile_pins": ids}
+    return {"ids": ids, "initialized": "profile_pins" in prefs.data_json}
 
 
 @router.get("/home")

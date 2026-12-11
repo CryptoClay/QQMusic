@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import atexit
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -81,7 +82,10 @@ async def acceptance_fixtures(request, call_next):
             song_id = "nd1" if i == 1 else f"favorite-{i}"
             tracks.append({"ref": f"nd:{song_id}", "id": song_id, "source": "nd", "nd_song_id": song_id,
                            "title": f"Избранное №{i:04d}", "artist": "Тестовый исполнитель",
+                           "liked_at": f"2025-01-01T00:{(1460 - i) // 60:02d}:{(1460 - i) % 60:02d}Z",
                            "duration_s": 200, "owned": True})
+        if request.headers.get("x-qqmusic-filter-fixture"):
+            tracks[-1].update(artist="Альфа", owned=False, ref="dz:1458", source="dz", nd_song_id=None)
         return JSONResponse({"songs": tracks, "albums": [], "artists": []})
     if request.method == "POST" and fixture == "wave-readiness":
         path = request.url.path
@@ -262,12 +266,26 @@ async def lifespan(application):
 app.router.lifespan_context = lifespan
 
 
+nd_users = dict.fromkeys(("admin", "listener", "editor"), "test")
+
+
 def nd(request):
+    if request.method == "POST" and request.url.path == "/auth/login":
+        body = json.loads(request.content)
+        if body == {"username": "admin", "password": "test"}:
+            return httpx.Response(200, json={"token": "fixture-admin"})
+        return httpx.Response(401)
+    if request.method == "POST" and request.url.path == "/api/user":
+        if request.headers.get("X-ND-Authorization") != "Bearer fixture-admin":
+            return httpx.Response(403)
+        body = json.loads(request.content)
+        nd_users[body["userName"]] = body["password"]
+        return httpx.Response(200, json={"id": body["userName"]})
     p = request.url.params
     user = p.get("u", "admin")
     salt = p.get("s", "")
-    valid = hashlib.md5(("test" + salt).encode()).hexdigest() == p.get("t")
-    if not valid or user not in ("admin", "listener", "editor"):
+    password = nd_users.get(user)
+    if password is None or hashlib.md5((password + salt).encode()).hexdigest() != p.get("t"):
         return httpx.Response(
             200,
             json={

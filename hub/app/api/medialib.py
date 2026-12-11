@@ -212,7 +212,7 @@ async def liked(user: User = Depends(current_user), s: AsyncSession = Depends(ge
         return st is None or st.liked
 
     ranked.sort(key=lambda pair: pair[0] or datetime.min, reverse=True)
-    return NdLikedOut(songs=[song for _, song in ranked],
+    return NdLikedOut(songs=[song.model_copy(update={"liked_at": since}) for since, song in ranked],
                       albums=[album_out(a) for a in sorted(body.get("album") or [], key=lambda x: x.get("starred") or "", reverse=True)
                               if visible("album", a)],
                       artists=[artist_out(a) for a in body.get("artist") or [] if visible("artist", a)])

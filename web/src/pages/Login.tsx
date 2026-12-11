@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { api, errorMessage } from '../api/client';
 import type { MeOut } from '../api/types';
 import { Button, Field, Notice } from '../components/ui';
+import { navigate } from '../lib/router';
 
 // register — by an invite code; email — by a code from a letter, no invite needed
 type Mode = 'login' | 'register' | 'email';
@@ -85,6 +86,7 @@ export function LoginPage({ onLogin }: { onLogin: (me: MeOut) => void }) {
             ? await api.register({ ...body, code: code.trim() })
             : await api.emailRegister({ ...body, code: code.trim(), email: sentTo ?? email.trim() }),
       );
+      if (newAccount) navigate('/welcome', { replace: true });
     } catch (err) {
       setError(errorMessage(err));
     } finally {

@@ -11,7 +11,7 @@ import { usePreparation } from '../components/Preparation';
 import { Button, Cover, Empty, IconButton, cx } from '../components/ui';
 import { useMusicSettings, type RadioMode } from '../lib/music';
 import { useDesktop } from '../lib/desktop';
-import { downloadRef, seek, stopListening, useListen } from '../lib/listen';
+import { downloadRef, hasNext, next, playListening, seek, stopListening, useListen } from '../lib/listen';
 import { providerLabel } from '../lib/format';
 import { Link, enc, goBack, useRoute } from '../lib/router';
 import { addRec, hideRec } from '../lib/smartShuffle';
@@ -25,6 +25,7 @@ export function PlayerPage() {
   const position = useListen((s) => s.position);
   const duration = useListen((s) => s.duration);
   const context = useListen((s) => s.context);
+  const canSkip = useListen((s) => hasNext(s) || (s.repeat === 'all' && s.queue.length > 1 && !s.context.startsWith('wave:')));
   const downloaded = useListen((s) => (s.track ? s.downloads.get(s.track.ref) : undefined));
   const preparing = usePreparation(track?.ref, phase === 'resolving' || phase === 'loading');
   const route = useRoute();
@@ -167,6 +168,10 @@ export function PlayerPage() {
               {status}
               {info?.bitrate_kbps && phase === 'playing' ? ` · ${info.bitrate_kbps} кбит/с` : ''}
             </p>
+            {phase === 'error' && <div className="mt-3 flex flex-wrap justify-center gap-2">
+              <Button small icon="refresh" onClick={playListening}>Повторить</Button>
+              {canSkip && <Button small onClick={next}>Следующий</Button>}
+            </div>}
             <div className="mt-4 flex items-center justify-between gap-3 border-t border-white/[.07] pt-3">
               <div className="flex items-center gap-1">
                 {owned || downloaded ? (

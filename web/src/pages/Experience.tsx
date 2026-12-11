@@ -5,10 +5,11 @@ import { useAsync } from '../lib/hooks';
 import { Link, navigate } from '../lib/router';
 import { resumeRemote } from '../lib/listen';
 import type { Snapshot } from '../lib/community';
-import { fmtDuration, fmtSize, fmtWhen, plural } from '../lib/format';
+import { fmtDuration, fmtSize, fmtWhen, plural, sourceFailureLabels } from '../lib/format';
 import { useHubEvent } from '../lib/events';
 import { attempt } from '../lib/ui';
 import { usePwaInstall } from '../lib/pwa';
+import { canWave, startWave } from '../lib/wave';
 
 interface PersonalHome {
   welcome_done: boolean;
@@ -19,41 +20,34 @@ interface PersonalHome {
 const loadHome = (signal: AbortSignal) => request<PersonalHome>('GET', '/api/experience/home', { signal });
 
 export function WelcomePage() {
-  const [busy, setBusy] = useState(false);
-  const finish = async (to: string) => {
-    setBusy(true);
-    const ok = await attempt(() => request('PUT', '/api/experience/welcome'));
-    setBusy(false);
-    if (ok) navigate(to);
+  const [choice, setChoice] = useState<string>();
+  const finish = async (to: string, wave = false) => {
+    setChoice(wave ? 'wave' : to);
+    try {
+      if (wave && !await startWave(null, 'home_card')) return;
+      if (await attempt(() => request('PUT', '/api/experience/welcome'))) navigate(to, { replace: true });
+    } finally { setChoice(undefined); }
   };
   return (
     <div className="pb-6">
-      <PageHeader title="Добро пожаловать в QQMusic" back="/home" />
+      <PageHeader title="Добро пожаловать в QQMusic" />
       <div className="mx-4 rounded-2xl border border-line bg-surface p-5">
         <h2 className="text-xl font-semibold">Ваша музыка, общая библиотека</h2>
         <p className="mt-2 text-sm text-muted">
           Лайки, история и предпочтения принадлежат вашему аккаунту. Музыка в библиотеке доступна слушателям сервера.
         </p>
-        <ol className="my-5 space-y-4 text-sm">
-          <li>
-            <strong>1. Найдите любимых исполнителей.</strong>
-            <p className="text-muted">Выберите 3–5 артистов, чтобы начать персональные подборки.</p>
-          </li>
-          <li>
-            <strong>2. Запустите музыку.</strong>
-            <p className="text-muted">Ищите в каталоге или слушайте готовые файлы из вкладки «Библиотека» в поиске.</p>
-          </li>
-          <li>
-            <strong>3. Слушайте вместе.</strong>
-            <p className="text-muted">Создавайте совместные плейлисты и оставляйте заявки на недостающую музыку.</p>
-          </li>
-        </ol>
-        <div className="flex flex-wrap gap-3">
-          <Button variant="primary" busy={busy} onClick={() => void finish('/taste')}>
+        <div className="mt-5 grid gap-2 sm:grid-cols-2">
+          {canWave() && <Button variant="primary" icon="wave" disabled={!!choice} busy={choice === 'wave'} onClick={() => void finish('/home', true)}>
+            Поймать волну
+          </Button>}
+          <Button icon="user" disabled={!!choice} busy={choice === '/taste'} onClick={() => void finish('/taste')}>
             Выбрать исполнителей
           </Button>
-          <Button disabled={busy} onClick={() => void finish('/home')}>
-            Начать слушать
+          <Button icon="transfer" disabled={!!choice} busy={choice === '/import'} onClick={() => void finish('/import')}>
+            Перенести музыку
+          </Button>
+          <Button variant="ghost" disabled={!!choice} busy={choice === '/home'} onClick={() => void finish('/home')}>
+            Пропустить настройку
           </Button>
         </div>
         <p className="mt-4 text-sm">
@@ -227,14 +221,6 @@ interface ServerOverview {
   }[];
   failures: { id: number; title: string; artist: string; reason: string; updated_at: string }[];
 }
-const reasons: Record<string, string> = {
-  session: 'Нужна действующая сессия источника',
-  login: 'Источник требует проверку входа',
-  forbidden: 'Источник отказал в доступе',
-  limited: 'Источник ограничил запросы',
-  tls: 'Ошибка защищённого соединения',
-  unavailable: 'Источник или файл недоступен',
-};
 export function ServerPage() {
   const res = useAsync((s) => request<ServerOverview>('GET', '/api/experience/server', { signal: s }), []);
   useHubEvent('download', () => res.reload(true));
@@ -324,7 +310,7 @@ export function ServerPage() {
                   </p>
                   {source.last_issue && (
                     <p className="mt-2 text-warn">
-                      {reasons[source.last_issue.reason] ?? 'Ошибка источника'} · {fmtWhen(source.last_issue.at)}
+                      {sourceFailureLabels[source.last_issue.reason] ?? 'Ошибка источника'} · {fmtWhen(source.last_issue.at)}
                     </p>
                   )}
                 </section>
@@ -341,7 +327,7 @@ export function ServerPage() {
                     {f.artist} — {f.title}
                   </p>
                   <p className="text-muted">
-                    {reasons[f.reason]} · {fmtWhen(f.updated_at)}
+                    {sourceFailureLabels[f.reason]} · {fmtWhen(f.updated_at)}
                   </p>
                 </li>
               ))}

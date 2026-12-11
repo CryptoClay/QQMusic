@@ -6,10 +6,12 @@ import { Icon } from '../components/Icon';
 import { LikeButton } from '../components/LikeButton';
 import { MusicProfile } from '../components/MusicProfile';
 import { Button, Cover, Empty, ErrorState, IconButton, PageHeader, SectionTitle, SkeletonRows, Spinner, cx } from '../components/ui';
-import { fmtLength, tracksWord } from '../lib/format';
+import { fmtLength, parseTime, tracksWord } from '../lib/format';
+import { useQuery } from '../lib/insights';
 import { useHubEvent } from '../lib/events';
 import { useAsync, useRememberScrollX } from '../lib/hooks';
 import { Link, enc, navigate } from '../lib/router';
+import { useSession } from '../lib/session';
 import { attempt, confirmDialog } from '../lib/ui';
 import { useSmartForPage, useSmartPage } from '../lib/smartShuffle';
 import { canWave, seedKey, startWave, useWave } from '../lib/wave';
@@ -150,19 +152,48 @@ export function LikedPage() {
       window.removeEventListener('qqmusic:hub-favorite', changed);
     };
   }, [res.reload]);
-  const [q, setQ] = useState('');
-  const [page, setPage] = useState(1);
+  const { me } = useSession();
+  const [query, setQuery] = useQuery();
+  const viewKey = `qqmusic-liked-view:${me.id}`;
+  const params = useMemo(() => {
+    if (query.toString()) return query;
+    try { return new URLSearchParams(sessionStorage.getItem(viewKey) ?? ''); } catch { return query; }
+  }, [query, viewKey]);
+  const setParams = (patch: Record<string, string | null>) => {
+    const updated = { ...Object.fromEntries(params), ...patch };
+    const saved = new URLSearchParams();
+    for (const [key, value] of Object.entries(updated)) if (value) saved.set(key, value);
+    try { sessionStorage.setItem(viewKey, saved.toString()); } catch { /* Optional storage */ }
+    setQuery(updated);
+  };
+  const q = params.get('q') ?? '';
+  const sorting = params.get('sort');
+  const sort = sorting === 'oldest' || sorting === 'artist' ? sorting : 'recent';
+  const downloadedOnly = params.has('downloaded');
+  const requestedPage = Number(params.get('page'));
+  const page = Number.isSafeInteger(requestedPage) ? Math.max(1, requestedPage) : 1;
   const listStart = useRef<HTMLDivElement>(null);
   const songs = res.data?.songs ?? [];
   const shown = useMemo(() => {
     const needle = q.trim().toLocaleLowerCase('ru');
-    return needle ? songs.filter((t) => `${t.title} ${t.artist} ${t.album_title ?? ''}`.toLocaleLowerCase('ru').includes(needle)) : songs;
-  }, [songs, q]);
+    const filtered = songs.filter((t) => (!downloadedOnly || t.owned) &&
+      (!needle || `${t.title} ${t.artist} ${t.album_title ?? ''}`.toLocaleLowerCase('ru').includes(needle)));
+    if (sort === 'artist') {
+      const collator = new Intl.Collator('ru', { sensitivity: 'base', numeric: true });
+      return filtered.sort((a, b) => collator.compare(a.artist, b.artist) || collator.compare(a.title, b.title));
+    }
+    if (sort === 'oldest') {
+      const date = (song: NdSongOut) => song.liked_at ? parseTime(song.liked_at).getTime() : Infinity;
+      return filtered.sort((a, b) => date(a) - date(b) || 0);
+    }
+    return filtered;
+  }, [songs, q, sort, downloadedOnly]);
   const pageCount = Math.max(1, Math.ceil(shown.length / LIKED_PAGE_SIZE));
   const visiblePage = Math.min(page, pageCount);
   const start = (visiblePage - 1) * LIKED_PAGE_SIZE;
   const move = (delta: number) => {
-    setPage(visiblePage + delta);
+    const target = visiblePage + delta;
+    setParams({ page: target === 1 ? null : String(target) });
     listStart.current?.focus({ preventScroll: true });
     listStart.current?.scrollIntoView({ block: 'start' });
   };
@@ -179,9 +210,21 @@ export function LikedPage() {
       ) : (
         <>
           <ListActions tracks={shown} context="liked" />
-          {songs.length > 8 && (
-            <div className="px-4 pb-2">
-              <input className="input" type="search" placeholder="Найти среди понравившихся" aria-label="Найти среди понравившихся" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} />
+          {songs.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 px-4 pb-3">
+              <input className="input min-w-0 flex-auto sm:w-auto" type="search" placeholder="Найти среди понравившихся" aria-label="Найти среди понравившихся" value={q}
+                onChange={(e) => setParams({ q: e.target.value, page: null })} />
+              <select className="input !w-auto max-w-full" aria-label="Сортировка понравившихся" value={sort}
+                onChange={(e) => setParams({ sort: e.target.value === 'recent' ? null : e.target.value, page: null })}>
+                <option value="recent">Сначала новые</option>
+                <option value="oldest">Сначала старые</option>
+                <option value="artist">По исполнителю</option>
+              </select>
+              <label className="flex min-h-11 items-center gap-2 px-1 text-sm">
+                <input type="checkbox" className="accent-accent" checked={downloadedOnly}
+                  onChange={(e) => setParams({ downloaded: e.target.checked ? '1' : null, page: null })} />
+                Только скачанные
+              </label>
             </div>
           )}
           <div ref={listStart} tabIndex={-1} className="scroll-mt-20 focus:outline-none">

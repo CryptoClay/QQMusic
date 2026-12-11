@@ -522,6 +522,7 @@ class NdSongOut(TrackOut):
 
     nd_album_id: str | None = None
     nd_artist_id: str | None = None
+    liked_at: datetime | None = None
 
 
 class NdAlbumOut(BaseModel):

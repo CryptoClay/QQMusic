@@ -8,11 +8,13 @@ from collections import defaultdict
 from datetime import datetime, timedelta
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import case, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import accounts
+from app.api.community import PRIVATE
+from app.api.downloads import BatchRetryIn, retry_selected
 from app.api.schemas import (
     AdminDownloadOut,
     AdminUserDetailOut,
@@ -27,6 +29,8 @@ from app.auth import admin_user, user_navidrome
 from app.db import get_session
 from app.library.navidrome import NavidromeAdmin
 from app.models import AiUsage, DownloadItem, Invite, Track, Upload, User, utcnow
+
+from app.source_status import reason
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -138,6 +142,32 @@ async def users(_: User = Depends(admin_user), s: AsyncSession = Depends(get_ses
     tracks = (await s.execute(select(func.count(Track.id)))).scalar_one()
     return AdminUsersOut(users=out, ai_cost_usd=round(total or 0, 6), ai_cost_30d_usd=round(last30 or 0, 6),
                          library_tracks=tracks)
+
+
+@router.get("/users/{user_id}/download-failures")
+async def user_download_failures(user_id: int, response: Response, offset: int = Query(0, ge=0),
+                                 _: User = Depends(admin_user),
+                                 s: AsyncSession = Depends(get_session, scope="function")):
+    response.headers.update(PRIVATE)
+    if not await s.get(User, user_id):
+        raise HTTPException(404, "Пользователь не найден")
+    filters = (DownloadItem.user_id == user_id, DownloadItem.status.in_(("failed", "needs_review")))
+    total = await s.scalar(select(func.count()).select_from(DownloadItem).where(*filters))
+    items = await s.scalars(select(DownloadItem).where(*filters)
+                            .order_by(DownloadItem.updated_at.desc(), DownloadItem.id.desc()).offset(offset).limit(30))
+    result = []
+    for item in items:
+        query = item.query_json.get("query") or item.query_json
+        result.append({"id": item.id, "title": query.get("title"), "artist": query.get("artist"),
+                       "provider": item.provider, "reason": reason(item.error or "") if item.error else None,
+                       "status": item.status, "updated_at": item.updated_at})
+    return {"total": total, "items": result}
+
+
+@router.post("/users/{user_id}/download-failures/retry")
+async def retry_user_downloads(user_id: int, body: BatchRetryIn, _: User = Depends(admin_user),
+                               s: AsyncSession = Depends(get_session, scope="function")):
+    return await retry_selected(s, user_id, body.ids)
 
 
 @router.get("/users/{user_id}", response_model=AdminUserDetailOut)

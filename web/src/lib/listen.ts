@@ -341,13 +341,14 @@ function el(): HTMLAudioElement {
   if (usesNativeAudio()) installBackgroundAudio(a);
   else attachEffects(a);
   const sync = () => {
-    if (audio !== a) return;
-    set({ position: pendingSeek || a.currentTime, duration: Number.isFinite(a.duration) && a.duration > 0 ? a.duration : state.duration });
+    if (audio !== a || state.phase === 'error') return;
+    const position = pendingSeek || (a.readyState === HTMLMediaElement.HAVE_NOTHING ? state.position : a.currentTime);
+    set({ position, duration: Number.isFinite(a.duration) && a.duration > 0 ? a.duration : state.duration });
     const seconds = Math.min(musicSettings().crossfade_s, a.duration * .1);
     if (!stopAfterTrack && !fadingTail && effectsReady(a) && seconds > 0 && !a.paused && state.phase === 'playing' && state.repeat !== 'one' && hasNext(state) && a.duration > 20 && a.duration - a.currentTime <= seconds && a.duration - a.currentTime > .2) {
       fadingTail = a;
       audio = null;
-      start(state.queue, state.index + 1, true, 0, true, true);
+      start(state.queue, state.index + 1, 0, true, true);
     }
   };
   a.addEventListener('loadedmetadata', () => {
@@ -358,7 +359,14 @@ function el(): HTMLAudioElement {
     }
     sync();
   });
-  a.addEventListener('timeupdate', () => { if (!a.paused && a.readyState >= 3) lastAudioProgress = Date.now(); sync(); });
+  a.addEventListener('timeupdate', () => {
+    if (audio !== a) return;
+    if (!a.paused && a.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) {
+      lastAudioProgress = Date.now();
+      if (state.phase === 'playing' && recoveryAttempts && a.currentTime - recoveredFrom >= 20) recoveryAttempts = 0;
+    }
+    sync();
+  });
   a.addEventListener('durationchange', sync);
   a.addEventListener('play', () => { stopPreview(); pauseNative(); });
   a.addEventListener('playing', () => {
@@ -401,9 +409,9 @@ function el(): HTMLAudioElement {
     if (audio !== a) return;
     reportEnd(true);
     if (stopAfterTrack) { stopAfterTrack=false;set({phase:'ended'});window.dispatchEvent(new Event('qqmusic:sleep-ended'));return; }
-    if (state.repeat === 'one') start(state.queue, state.index, true);
-    else if (hasNext(state)) start(state.queue, state.index + 1, true);
-    else if (state.repeat === 'all' && !onWave()) start(state.queue, 0, true);
+    if (state.repeat === 'one') start(state.queue, state.index);
+    else if (hasNext(state)) start(state.queue, state.index + 1);
+    else if (state.repeat === 'all' && !onWave()) start(state.queue, 0);
     else set({ phase: 'ended' });
   });
   a.addEventListener('error', () => {
@@ -452,6 +460,8 @@ let recoveryTimer: number | undefined;
 let recoveryAttempts = 0;
 let resumeOnConnection = false;
 let lastAudioProgress = Date.now();
+let recoveredFrom = 0;
+let waveReadiness: { context: string; tracks: ReadonlyMap<string, WaveReadiness> } | undefined;
 function cancelRecovery() {
   window.clearTimeout(waveStartTimer);
   waveStartTimer = undefined;
@@ -475,12 +485,16 @@ function armWaveStart(a: HTMLAudioElement) {
   }, WAVE_START_TIMEOUT_MS);
 }
 function skipUnavailableWaveTrack(): boolean {
-  if (waveStartTimer === undefined || !navigator.onLine || consecutiveWaveSkips >= MAX_WAVE_START_SKIPS ||
+  if (!state.context.startsWith('wave:') || !navigator.onLine || consecutiveWaveSkips >= MAX_WAVE_START_SKIPS ||
       !state.track || !hasNext(state)) return false;
+  const ready = waveReadiness?.context === state.context
+    ? state.queue.findIndex((track, index) => index > state.index && waveReadiness?.tracks.get(track.ref) === 'ready')
+    : -1;
+  if (ready === -1 && waveStartTimer === undefined) return false;
   consecutiveWaveSkips++;
-  toast(`«${state.track.title}» не удалось запустить. Включаем следующий трек.`);
+  toast(`«${state.track.title}» сейчас недоступен. Включаем следующий трек.`);
   reportEnd(false, true);
-  start(state.queue, state.index + 1, true);
+  start(state.queue, ready === -1 ? state.index + 1 : ready);
   return true;
 }
 function stopFailedStream(a: HTMLAudioElement, message: string) {
@@ -497,6 +511,7 @@ function stopFailedStream(a: HTMLAudioElement, message: string) {
 function reopenStream(a: HTMLAudioElement) {
   if (audio !== a || !state.track) return;
   pendingSeek = Math.max(0, state.position);
+  recoveredFrom = pendingSeek;
   a.src = listenStreamUrl(state.track.ref) + '&retry=' + Date.now();
   lastAudioProgress = Date.now();
   set({ phase: 'loading', error: null });
@@ -545,6 +560,7 @@ async function diagnoseStream(a: HTMLAudioElement) {
 function recoverStream(a: HTMLAudioElement, code = 2, detail?: string) {
   if (audio !== a || !state.track || recoveryTimer !== undefined) return;
   finishFade();
+  if (Number.isFinite(a.currentTime) && a.currentTime > state.position && !pendingSeek) set({ position: a.currentTime });
   if (played?.started) { accrue(played); played.anchor = null; checkpoint(); }
   if (!navigator.onLine) {
     cancelRecovery();
@@ -575,7 +591,7 @@ window.setInterval(() => {
   }
 }, 5000);
 
-/** `auto`: reached by the previous track ending; a track that can't be played is then skipped. */
+/** Keep the same media element across tracks to preserve permission to play. */
 let fadingTail: HTMLAudioElement | null = null;
 let fadeTimer: number | undefined;
 function finishFade() {
@@ -583,7 +599,7 @@ function finishFade() {
   if (fadingTail) { fadingTail.pause(); fadingTail.removeAttribute('src'); fadingTail.load(); releaseEffects(fadingTail); fadingTail = null; }
   if (audio) { fadeLevel(audio, 1); audio.volume = state.volume; }
 }
-function start(queue: readonly ListenTrack[], index: number, auto = false, position = 0, autoplay = true, fading = false) {
+function start(queue: readonly ListenTrack[], index: number, position = 0, autoplay = true, fading = false) {
   cancelRecovery();
   recoveryAttempts = 0;
   waveHasPlayed = false;
@@ -627,7 +643,6 @@ function start(queue: readonly ListenTrack[], index: number, auto = false, posit
       }
       if (state.phase === 'resolving' && skipUnavailableWaveTrack()) return;
       cancelRecovery();
-      if (auto && !onWave() && hasNext(state)) return void start(state.queue, state.index + 1, true);
       if (!navigator.onLine) { if (state.phase !== 'paused') recoverStream(a); a.pause(); return; }
       set({ phase: 'error', error: errorMessage(e) });
       finishFade();
@@ -878,7 +893,7 @@ export function restoreListening(account: number | null) {
       ? [...uniqueWaveTracks(saved.queue.slice(0, saved.index), [current]), current] : saved.queue.slice(0, saved.index + 1);
     const upcoming = listContext.startsWith('wave:') ? uniqueWaveTracks(saved.queue.slice(saved.index + 1), history)
       : saved.queue.slice(saved.index + 1);
-    start([...history, ...upcoming], history.length - 1, false, saved.position, saved.autoplay === true);
+    start([...history, ...upcoming], history.length - 1, saved.position, saved.autoplay === true);
     smartHooks?.restored();
   } catch { /* Ignore an incomplete or obsolete snapshot. */ }
 }
@@ -995,7 +1010,7 @@ export function insertAfterOwn(items: ReadonlyArray<{ after: string; track: List
   }
   if (!added) return;
   set({ queue });
-  if (state.phase === 'ended' && hasNext(state)) start(state.queue, state.index + 1, true);
+  if (state.phase === 'ended' && hasNext(state)) start(state.queue, state.index + 1);
   else if (state.phase !== 'error') prefetchNext();
 }
 
@@ -1027,7 +1042,7 @@ export function addToQueue(tracks: readonly ListenTrack[]) {
   if (!state.track) return listen(tracks[0], tracks);
   const ended = state.phase === 'ended';
   set({ queue: [...state.queue, ...tracks.map((t) => ({ ...t }))] });
-  if (ended) start(state.queue, state.index + 1, true);
+  if (ended) start(state.queue, state.index + 1);
   else prefetchNext();
 }
 
@@ -1067,6 +1082,7 @@ export function replaceUpcoming(list: readonly ListenTrack[], readiness?: Readon
   const ended = state.phase === 'ended';
   const history = state.queue.slice(0, state.index + 1);
   if (onWave()) {
+    if (readiness) waveReadiness = { context: state.context, tracks: readiness };
     const old = state.queue.slice(state.index + 1);
     const candidates = uniqueWaveTracks([...list, ...old], history);
     const upcoming = (readiness ? prioritizeWaveTracks(candidates, readiness) : candidates)
@@ -1079,7 +1095,7 @@ export function replaceUpcoming(list: readonly ListenTrack[], readiness?: Readon
   }
   // Only resume an exhausted wave once the next track has passed the check.
   if (ended && hasNext(state) && (!readiness || readiness.get(state.queue[state.index + 1].ref) === 'ready')) {
-    start(state.queue, state.index + 1, true);
+    start(state.queue, state.index + 1);
   } else if (state.phase !== 'error') prefetchNext();
 }
 
@@ -1114,7 +1130,7 @@ function resume() {
   if (!a || !track) return;
   if (state.phase === 'error' || a.error) {
     consecutiveWaveSkips = 0;
-    return start(state.queue, state.index, false, state.position);
+    return start(state.queue, state.index, state.position);
   }
   if (state.phase === 'ended') return start(state.queue, state.index);
   set({ phase: state.info || state.position ? 'loading' : 'resolving' });
@@ -1263,6 +1279,6 @@ export function resumeRemote(queue: readonly ListenTrack[], index: number, posit
   listLaunch = newLaunch('other');
   smartHooks?.listStarted('other');
   set({ smart: false });
-  start(queue, index, false, position);
+  start(queue, index, position);
 }
 export const listeningDevice = () => deviceId;

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api, request } from '../api/client';
 import type { PlaylistOut } from '../api/types';
 import { playAll } from '../components/catalog';
@@ -13,6 +13,8 @@ import { useSession } from '../lib/session';
 import { clientStorage } from '../lib/storage';
 import { attempt, toast } from '../lib/ui';
 
+type PinState = { ids: string[]; initialized: boolean };
+const pinUrl = '/api/experience/profile/pins';
 type RecentTrack = ListenTrack & { id: number; played_at: string };
 const cover = (id: string, size: number) => `/api/nd/cover/${enc(id)}?size=${size}`;
 
@@ -23,17 +25,28 @@ export function ProfilePage() {
 
 function Profile({ accountId, username }: { accountId: number; username: string }) {
   const pinKey = `qqmusic-profile-pins:${accountId}`;
-  const [pins, setPins] = useState<string[]>(() => {
-    try {
-      const saved: unknown = JSON.parse(clientStorage.getItem(pinKey) ?? '[]');
-      return Array.isArray(saved) ? saved.filter((id): id is string => typeof id === 'string') : [];
-    } catch { return []; }
-  });
+  const [pinBusy, setPinBusy] = useState(false);
+  const pinState = useAsync(async (signal) => {
+    const saved = await request<PinState>('GET', pinUrl, { signal });
+    if (saved.initialized) return saved;
+    let legacy: unknown;
+    try { legacy = JSON.parse(clientStorage.getItem(pinKey) ?? '[]'); } catch { return saved; }
+    const initial = Array.isArray(legacy) ? legacy.filter((id): id is string => typeof id === 'string' && id.length > 0 && id.length <= 128).slice(0, 200) : [];
+    return initial.length ? request<PinState>('PUT', pinUrl, { signal, json: { initial } }) : saved;
+  }, [pinKey]);
+  const { reload: reloadPins } = pinState;
+  useEffect(() => {
+    const refresh = () => reloadPins(true);
+    window.addEventListener('focus', refresh);
+    return () => window.removeEventListener('focus', refresh);
+  }, [reloadPins]);
+  const pins = pinState.data?.ids ?? [];
   const playlists = useAsync(api.playlists, []);
   const recent = useAsync((signal) => request<RecentTrack[]>('GET', '/api/plays/recent', { signal }), []);
   const sessions = useAsync((signal) => community<Snapshot[]>('/resume', signal), []);
   const current = useListen((s) => s.track);
   const phase = useListen((s) => s.phase);
+  const position = useListen((s) => Math.floor(s.position));
   const resume = sessions.data?.find((session) => session.queue[session.index]);
   const resumeTrack = current ?? (resume && resume.queue[resume.index]);
   const resumeCover = current?.cover_small_url ?? current?.cover_url
@@ -45,14 +58,15 @@ function Profile({ accountId, username }: { accountId: number; username: string 
     ...(recent.data ?? []).flatMap((t) => t.cover_url ? [t.cover_url] : []),
   ])].slice(0, 6);
 
-  const pin = (id: string) => {
-    const updated = pins.includes(id) ? pins.filter((item) => item !== id) : [id, ...pins];
+  const pin = async (id: string) => {
+    setPinBusy(true);
     try {
-      clientStorage.setItem(pinKey, JSON.stringify(updated));
-      setPins(updated);
-    } catch {
-      toast('Не удалось сохранить закрепление', 'error');
-    }
+      const result = await attempt(() => request<PinState>('PUT', pinUrl, { json: { playlist_id: id, pinned: !pins.includes(id) } }));
+      if (result) {
+        pinState.setData(result);
+        reloadPins(true);
+      }
+    } finally { setPinBusy(false); }
   };
 
   return (
@@ -82,7 +96,10 @@ function Profile({ accountId, username }: { accountId: number; username: string 
           <h2 id="profile-resume-title" className="text-sm font-semibold">Продолжить слушать</h2>
           {resumeTrack ? <>
             <p className="mt-1 truncate text-sm font-medium">{resumeTrack.title}</p>
-            <p className="truncate text-xs text-muted">{resumeTrack.artist}{!current && resume?.position ? ` · ${fmtDuration(resume.position)}` : ''}</p>
+            {resumeTrack.artist && <p className="truncate text-xs text-muted">{resumeTrack.artist}</p>}
+            <p className="mt-1 truncate text-xs text-muted">
+              {current ? 'Это устройство' : (resume?.label || 'Другое устройство')} · {fmtDuration(current ? position : resume?.position) || '0:00'}
+            </p>
           </> : <p className="mt-1 text-xs text-muted">{sessions.loading ? 'Загружаем очередь…' : sessions.error ? 'Очередь сейчас недоступна' : 'Здесь появится последний трек'}</p>}
         </div>
         {resumeTrack ? (
@@ -99,9 +116,10 @@ function Profile({ accountId, username }: { accountId: number; username: string 
           <h2 id="profile-playlists-title" className="text-xl font-bold tracking-tight sm:text-2xl">Мои плейлисты</h2>
           <Link to="/playlists" className="qq-profile-link">Все плейлисты <Icon name="chevron" size={15} /></Link>
         </div>
+        {pinState.error && <ErrorState text="Не удалось загрузить закрепления" onRetry={() => reloadPins()} />}
         {playlists.loading ? <SkeletonRows n={2} /> : playlists.error ? <ErrorState text={playlists.error} onRetry={() => playlists.reload()} /> :
           sorted.length ? <ul className="qq-profile-shelf">
-            {sorted.map((p) => <PlaylistCard key={p.id} playlist={p} pinned={pins.includes(p.id)} onPin={() => pin(p.id)} />)}
+            {sorted.map((p) => <PlaylistCard key={p.id} playlist={p} pinned={pins.includes(p.id)} pinDisabled={pinBusy || !pinState.data} onPin={() => void pin(p.id)} />)}
           </ul> : <div className="qq-profile-empty"><p>У вас пока нет плейлистов.</p><Link className="qq-profile-link" to="/playlists">Создать плейлист <Icon name="chevron" size={15} /></Link></div>}
       </section>
 
@@ -131,7 +149,7 @@ function Profile({ accountId, username }: { accountId: number; username: string 
   );
 }
 
-function PlaylistCard({ playlist, pinned, onPin }: { playlist: PlaylistOut; pinned: boolean; onPin: () => void }) {
+function PlaylistCard({ playlist, pinned, pinDisabled, onPin }: { playlist: PlaylistOut; pinned: boolean; pinDisabled: boolean; onPin: () => void }) {
   const [busy, setBusy] = useState(false);
   const play = async () => {
     setBusy(true);
@@ -148,7 +166,7 @@ function PlaylistCard({ playlist, pinned, onPin }: { playlist: PlaylistOut; pinn
           <Cover src={playlist.cover_art ? cover(playlist.cover_art, 400) : null} icon="disc" className="h-full w-full !rounded-none" />
         </Link>
         <IconButton icon="star" label={pinned ? `Открепить «${playlist.name}»` : `Закрепить «${playlist.name}»`}
-          aria-pressed={pinned} className="qq-profile-pin" onClick={onPin} />
+          aria-pressed={pinned} disabled={pinDisabled} className="qq-profile-pin" onClick={onPin} />
         <IconButton icon="play" label={`Слушать «${playlist.name}»`} busy={busy} disabled={!playlist.song_count}
           className="qq-profile-record-play qq-profile-play" onClick={() => void play()} />
       </div>

@@ -49,11 +49,11 @@ async function playerRecovery(online = true, status = 206) {
       },
     },
   });
-  const core = source.slice(source.indexOf('const WAVE_START_TIMEOUT_MS'), source.indexOf('/** `auto`: reached'));
+  const core = source.slice(source.indexOf('const WAVE_START_TIMEOUT_MS'), source.indexOf('let fadingTail'));
   vm.runInContext(
     stripTypeScriptTypes(`
     let state = {track:{ref:'nd:song'},queue:[{ref:'nd:song'}],index:0,position:42,phase:'playing',error:null,context:'library'};
-    let audio = {src:'', pause(){}, removeAttribute(){this.src='';}, load(){}};
+    let audio = {src:'', currentTime:42, pause(){}, removeAttribute(){this.src='';}, load(){}};
     let resolving = null, pendingSeek = 0, played = null, errors = 0, plays = 0, notices = 0;
     function toast() { notices++; }
     function hasNext(s) { return s.index+1 < s.queue.length; }
@@ -65,6 +65,13 @@ async function playerRecovery(online = true, status = 206) {
     ${core}
     globalThis.driver = {diagnose:()=>diagnoseStream(audio),fail:(code=2)=>recoverStream(audio,code),cancel:cancelRecovery,
       wave:()=>{set({context:'wave:test',phase:'resolving',queue:Array.from({length:6},(_,i)=>({ref:'nd:'+i,title:'Song '+i}))}); armWaveStart(audio);},
+      playedWave:()=>{
+        cancelRecovery();
+        waveHasPlayed = true;
+        set({context:'wave:test',phase:'playing',queue:[state.track,{ref:'nd:unchecked'},{ref:'nd:ready'}]});
+        waveReadiness = {context:'wave:test',tracks:new Map([['nd:ready','ready']])};
+      },
+      progressed:(time)=>{audio.currentTime=time;},
       snapshot:()=>({state,pendingSeek,errors,plays,notices,src:audio.src}),online:()=>{navigator.onLine=true;},
       change:()=>{cancelRecovery(); state={...state,track:{ref:'nd:another'},position:0};}};
   `),
@@ -97,6 +104,22 @@ test('actual player reopens at the saved position and stops after two attempts',
   assert.equal(p.driver.snapshot().errors, 1);
   assert.equal(p.timers.size, 0);
 });
+test('a stream error keeps progress between timeupdate events', async () => {
+  const p = await playerRecovery();
+  p.driver.progressed(43.5);
+  p.driver.fail();
+  p.tick();
+  assert.equal(p.driver.snapshot().pendingSeek, 43.5);
+});
+
+test('a wave already playing skips an unchecked candidate after a permanent media failure', async () => {
+  const p = await playerRecovery();
+  p.driver.playedWave();
+  p.driver.fail(4);
+  assert.equal(p.driver.snapshot().state.track.ref, 'nd:ready');
+  assert.equal(p.driver.snapshot().notices, 1);
+});
+
 test('offline recovery waits for connection and respects cancellation or track changes', async () => {
   const p = await playerRecovery(false);
   p.driver.fail();

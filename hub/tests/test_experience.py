@@ -1,4 +1,6 @@
 """Account isolation, literal local search, version identity and sanitized operational data."""
+import asyncio
+
 from sqlalchemy import select
 
 from tests.test_library_care import care as care
@@ -14,6 +16,58 @@ async def test_welcome_preserves_sound_settings_and_is_account_scoped(care):
     await client.put("/api/music/preferences", json={"crossfade_s": 3})
     assert (await client.get("/api/experience/home")).json()["welcome_done"]
     assert not (await care["admin"].get("/api/experience/home")).json()["welcome_done"]
+
+
+async def test_profile_pins_merge_edits_and_migrate_only_once(care):
+    client = care["user"]
+    path = "/api/experience/profile/pins"
+    initial = await client.get(path)
+    assert initial.json() == {"ids": [], "initialized": False}
+    assert initial.headers["cache-control"] == "private, no-store"
+    assert (await client.put(path, json={"initial": ["legacy", "legacy"]})).json()["ids"] == ["legacy"]
+    writes = await asyncio.gather(
+        client.put(path, json={"playlist_id": "legacy", "pinned": False}),
+        client.put(path, json={"playlist_id": "other-device", "pinned": True}),
+        client.put("/api/music/preferences", json={"prefer_original": True}),
+    )
+    assert all(r.status_code == 200 for r in writes), [r.text for r in writes]
+    assert (await client.put(path, json={"initial": ["legacy"]})).json()["ids"] == ["other-device"]
+    assert (await client.get("/api/music/preferences")).json()["prefer_original"]
+    assert (await care["admin"].get(path)).json() == {"ids": [], "initialized": False}
+
+
+async def test_admin_lists_and_retries_only_the_selected_users_failed_downloads(care):
+    from app.db import session_scope
+    from app.models import DownloadBatch, DownloadItem, Job
+
+    async with session_scope() as s:
+        batches = [DownloadBatch(user_id=user_id, origin="search") for user_id in (2, 3)]
+        s.add_all(batches)
+        await s.flush()
+        own = DownloadItem(batch_id=batches[0].id, user_id=2, query_json={"query": {"title": "Свой трек"}},
+                           status="failed", provider="soundcloud", error="TLS error: https://example.test/?token=private")
+        other = DownloadItem(batch_id=batches[1].id, user_id=3, query_json={}, status="failed")
+        s.add_all([own, other])
+        await s.flush()
+        own_id, other_id = own.id, other.id
+    path = "/api/admin/users/2/download-failures"
+    user, admin = care["user"], care["admin"]
+    assert (await user.get(path)).status_code == 403
+    assert (await user.post(f"{path}/retry", json={"ids": [own_id]})).status_code == 403
+    listing = await admin.get(path)
+    assert listing.status_code == 200, listing.text
+    assert "private" not in listing.text
+    data = listing.json()
+    assert data["total"] == 1
+    item, = data["items"]
+    assert (item["id"], item["title"], item["reason"], item["provider"]) == (own_id, "Свой трек", "tls", "soundcloud")
+    assert item["updated_at"]
+    assert (await admin.post(f"{path}/retry", json={"ids": [own_id, other_id]})).status_code == 404
+    assert (await admin.post(f"{path}/retry", json={"ids": [own_id]})).json() == {"queued": 1, "skipped": 0}
+    assert (await admin.post(f"{path}/retry", json={"ids": [own_id]})).json() == {"queued": 0, "skipped": 1}
+    async with session_scope() as s:
+        assert (await s.get(DownloadItem, other_id)).status == "failed"
+        assert [j.payload_json for j in await s.scalars(select(Job).where(Job.kind == "download_item"))] == [{"item_id": own_id}]
 
 
 async def test_home_never_exposes_other_devices_or_playlists(care):

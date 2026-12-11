@@ -546,6 +546,7 @@ export interface PlaylistPageOut extends PlaylistOut {
 export interface NdSongOut extends TrackOut {
   nd_album_id?: string | null;
   nd_artist_id?: string | null;
+  liked_at?: string | null;
 }
 
 export interface NdAlbumOut {

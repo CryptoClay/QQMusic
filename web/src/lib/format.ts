@@ -94,6 +94,14 @@ export function yearOf(a: { year?: number | null; release_date?: string | null }
   return null;
 }
 
+export const sourceFailureLabels: Record<string, string> = {
+  session: 'Нужна действующая сессия источника',
+  login: 'Источник требует проверку входа',
+  forbidden: 'Источник отказал в доступе',
+  limited: 'Источник ограничил запросы',
+  tls: 'Ошибка защищённого соединения',
+  unavailable: 'Источник или файл недоступен',
+};
 export function providerLabel(p?: string | null): string {
   switch (p) {
     case 'hitmoz':
