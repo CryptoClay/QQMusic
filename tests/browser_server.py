@@ -76,6 +76,13 @@ songs = []
 @app.middleware("http")
 async def acceptance_fixtures(request, call_next):
     fixture = request.headers.get("x-qqmusic-fixture")
+    if request.method == "GET" and fixture == "mobile-player":
+        path = request.url.path
+        if path.startswith("/api/nd/cover/") and request.query_params.get("size") == "1000":
+            return JSONResponse({"detail": "Большая обложка недоступна"}, status_code=404)
+        if path == "/api/music/lyrics/find":
+            line = "Автоматический текст · " + request.query_params.get("title", "")
+            return JSONResponse({"found": True, "plain_lyrics": line, "synced_lyrics": "[00:00.00]" + line})
     if request.method == "GET" and fixture == "large-favorites" and request.url.path == "/api/nd/liked":
         tracks = []
         for i in range(1, 1459):
