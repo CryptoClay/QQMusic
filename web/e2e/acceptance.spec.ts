@@ -325,9 +325,9 @@ test('mobile queue supports undo, batch playlist additions and playback diagnost
   await page.getByRole('button',{name:/Ночной маршрут 1 90/}).first().click();
   expect((await added).postDataJSON()).toEqual({song_ids:['nd2','nd3']});
   await page.goto('/#/player');
-  await page.getByRole('button',{name:/Ещё: «Северный свет»/}).click();
-  await expect(page.getByRole('button',{name:'Скопировать диагностику',exact:true})).toBeVisible();
   await expect(page.getByRole('link',{name:'Понравившиеся',exact:true})).toBeVisible();
+  await page.locator('.player-stage > header').getByRole('button',{name:/Ещё: «Северный свет»/}).click();
+  await expect(page.getByRole('button',{name:'Скопировать диагностику',exact:true})).toBeVisible();
 });
 
 test('browser downloads play ready items and retry only selected failures', async ({page}, testInfo) => {
