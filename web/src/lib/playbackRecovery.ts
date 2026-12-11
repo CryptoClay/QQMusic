@@ -12,3 +12,11 @@ export function playbackError(code: number, online: boolean): string {
 export function swipeTrack(dx: number, dy: number, elapsed: number): 'next' | 'prev' | null {
   return elapsed <= 700 && Math.abs(dx) >= 65 && Math.abs(dx) > Math.abs(dy) * 1.6 ? (dx < 0 ? 'next' : 'prev') : null;
 }
+
+/** A flick or a deliberate drag can both switch tracks on the full cover. */
+export function coverSwipeTrack(dx: number, dy: number, elapsed: number): 'next' | 'prev' | null {
+  const distance = Math.abs(dx);
+  if (elapsed > 1200 || distance < 26 || distance <= Math.abs(dy) * 1.25) return null;
+  if (distance < 40 && distance < elapsed * 0.22) return null;
+  return dx < 0 ? 'next' : 'prev';
+}

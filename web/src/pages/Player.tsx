@@ -11,8 +11,8 @@ import { usePreparation } from '../components/Preparation';
 import { Button, Cover, Empty, IconButton, cx } from '../components/ui';
 import { useMusicSettings, type RadioMode } from '../lib/music';
 import { useDesktop } from '../lib/desktop';
-import { downloadRef, hasNext, next, playListening, previousTrack, seek, stopListening, useListen } from '../lib/listen';
-import { swipeTrack } from '../lib/playbackRecovery';
+import { downloadRef, hasNext, next, playListening, previousTrack, restartLoadingTrack, seek, stopListening, useListen } from '../lib/listen';
+import { coverSwipeTrack } from '../lib/playbackRecovery';
 import { providerLabel } from '../lib/format';
 import { Link, enc, goBack, useRoute } from '../lib/router';
 import { addRec, hideRec } from '../lib/smartShuffle';
@@ -27,7 +27,16 @@ export function PlayerPage() {
   const context = useListen((s) => s.context);
   const canSkip = useListen((s) => hasNext(s) || (s.repeat === 'all' && s.queue.length > 1 && !s.context.startsWith('wave:')));
   const downloaded = useListen((s) => (s.track ? s.downloads.get(s.track.ref) : undefined));
-  const preparing = usePreparation(track?.ref, phase === 'resolving' || phase === 'loading');
+  const waiting = phase === 'resolving' || phase === 'loading';
+  const preparing = usePreparation(track?.ref, waiting);
+  const [slowTrack, setSlowTrack] = useState<typeof track>(null);
+  useEffect(() => {
+    setSlowTrack(null);
+    if (!waiting || !track) return;
+    const timer = window.setTimeout(() => setSlowTrack(track), 5000);
+    return () => window.clearTimeout(timer);
+  }, [track, waiting]);
+  const slowStart = waiting && !!track && slowTrack === track;
   const route = useRoute();
   const requestedPanel = route.query.get('panel');
   const [panel, setPanel] = useState<'queue' | 'lyrics'>(requestedPanel === 'lyrics' ? 'lyrics' : 'queue');
@@ -136,8 +145,8 @@ export function PlayerPage() {
               const start = gesture.current;
               if (!start || start.id !== e.pointerId) return;
               const dx = e.clientX - start.x;
-              if (Math.abs(dx) > Math.abs(e.clientY - start.y) * 1.6) {
-                e.currentTarget.style.setProperty('--cover-drag-x', `${Math.max(-48, Math.min(48, dx * 0.32))}px`);
+              if (Math.abs(dx) > Math.abs(e.clientY - start.y) * 1.25) {
+                e.currentTarget.style.setProperty('--cover-drag-x', `${Math.max(-54, Math.min(54, dx * 0.65))}px`);
               }
             }}
             onPointerCancel={(e) => {
@@ -153,7 +162,7 @@ export function PlayerPage() {
               if (!start || start.id !== e.pointerId) return;
               gesture.current = null;
               e.currentTarget.style.removeProperty('--cover-drag-x');
-              const direction = swipeTrack(e.clientX - start.x, e.clientY - start.y, performance.now() - start.at);
+              const direction = coverSwipeTrack(e.clientX - start.x, e.clientY - start.y, performance.now() - start.at);
               if (direction && (direction === 'next' ? next() : previousTrack())) setCoverTransition(direction);
             }}
           >
@@ -213,8 +222,10 @@ export function PlayerPage() {
               {status}
               {info?.bitrate_kbps && phase === 'playing' ? ` · ${info.bitrate_kbps} кбит/с` : ''}
             </p>
-            {phase === 'error' && <div className="mt-3 flex flex-wrap justify-center gap-2">
-              <Button small icon="refresh" onClick={playListening}>Повторить</Button>
+            {(phase === 'error' || slowStart) && <div className="mt-3 flex flex-wrap justify-center gap-2">
+              <Button small icon="refresh" onClick={slowStart ? restartLoadingTrack : playListening}>
+                {slowStart ? 'Перезапустить загрузку' : 'Повторить'}
+              </Button>
               {canSkip && <Button small onClick={next}>Следующий</Button>}
             </div>}
             <div className="mt-2 flex flex-wrap justify-center gap-1 lg:hidden">

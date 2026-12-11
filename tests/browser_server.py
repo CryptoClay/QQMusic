@@ -76,6 +76,10 @@ songs = []
 @app.middleware("http")
 async def acceptance_fixtures(request, call_next):
     fixture = request.headers.get("x-qqmusic-fixture")
+    if (request.method == "GET" and fixture == "slow-start" and request.url.path == "/api/listen/stream"
+            and request.query_params.get("retry") is None):
+        await asyncio.sleep(18)
+        return JSONResponse({"detail": "Источник не ответил"}, status_code=503)
     if request.method == "GET" and fixture == "mobile-player":
         path = request.url.path
         if path.startswith("/api/nd/cover/") and request.query_params.get("size") == "1000":

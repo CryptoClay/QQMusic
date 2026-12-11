@@ -264,13 +264,14 @@ def _usable(c: Choice) -> bool:
 MOBILE = "mobile"  # the quality of a stream for a metered network (`light`)
 
 
-async def open_media(ref: str, range_header: str | None, *, ahead: bool = False, quality: str | None = None,
+async def open_media(selected: str | Choice, range_header: str | None, *, ahead: bool = False, quality: str | None = None,
                      full_only: bool = False) -> Media:
     """The audio for the client's Range: the library file, a local copy, the server copy of the picked file (a
     preview: the upstream). `ahead`: the app loads a track of its queue ahead; its server copy waits for those of
     played tracks. `quality` "mobile": the light variant when the file is heavy (`app.light`). A pick none of whose
     files opens is replaced by a new one (once)."""
-    c = await choose(ref, background=ahead, full_only=full_only)
+    c = await choose(selected, background=ahead, full_only=full_only) if isinstance(selected, str) else selected
+    ref = c.ref
     lite = quality == MOBILE
     for retry in (False, True):
         if c.kind == "library":

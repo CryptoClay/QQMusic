@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { stripTypeScriptTypes } from 'node:module';
 import vm from 'node:vm';
-import { recoveryDelay, playbackError, swipeTrack } from '../src/lib/playbackRecovery.ts';
+import { coverSwipeTrack, recoveryDelay, playbackError, swipeTrack } from '../src/lib/playbackRecovery.ts';
 
 test('recovery is bounded and backs off instead of looping indefinitely', () => {
   assert.equal(recoveryDelay(0), 2000);
@@ -23,17 +23,28 @@ test('track gestures ignore scrolling, short taps and slow drags', () => {
   assert.equal(swipeTrack(20, 0, 100), null);
 });
 
+test('cover reacts to short flicks and deliberate drags without taking over a vertical scroll', () => {
+  assert.equal(coverSwipeTrack(-29, 10, 100), 'next');
+  assert.equal(coverSwipeTrack(42, 21, 550), 'prev');
+  assert.equal(coverSwipeTrack(28, 6, 300), null);
+  assert.equal(coverSwipeTrack(31, 30, 100), null);
+  assert.equal(coverSwipeTrack(-24, 3, 60), null);
+  assert.equal(coverSwipeTrack(65, 10, 1300), null);
+});
+
 async function playerRecovery(online = true, status = 206) {
   const source = await readFile(new URL('../src/lib/listen.ts', import.meta.url), 'utf8');
   const timers = new Map();
   const events = {};
   let sequence = 0;
+  let now = 1000;
+  let watchdog;
   const context = vm.createContext({
     recoveryDelay,
     playbackError,
     navigator: { onLine: online },
     fetch: async () => ({ status, ok: status < 300, json: async () => ({ detail: 'Источник временно недоступен' }) }),
-    Date,
+    Date: { now: () => now },
     AbortController,
     window: {
       setTimeout(fn) {
@@ -43,7 +54,7 @@ async function playerRecovery(online = true, status = 206) {
       clearTimeout(id) {
         timers.delete(id);
       },
-      setInterval() {},
+      setInterval(fn) { watchdog = fn; },
       addEventListener(name, fn) {
         events[name] = fn;
       },
@@ -71,6 +82,8 @@ async function playerRecovery(online = true, status = 206) {
         set({context:'wave:test',phase:'playing',queue:[state.track,{ref:'nd:unchecked'},{ref:'nd:ready'}]});
         waveReadiness = {context:'wave:test',tracks:new Map([['nd:ready','ready']])};
       },
+      startup:()=>{set({phase:'resolving'}); beginStartup();},
+      bufferProgress:()=>{lastAudioProgress=Date.now();},
       progressed:(time)=>{audio.currentTime=time;},
       snapshot:()=>({state,pendingSeek,errors,plays,notices,src:audio.src}),online:()=>{navigator.onLine=true;},
       change:()=>{cancelRecovery(); state={...state,track:{ref:'nd:another'},position:0};}};
@@ -81,6 +94,10 @@ async function playerRecovery(online = true, status = 206) {
     driver: context.driver,
     timers,
     events,
+    advance(ms) {
+      now += ms;
+      watchdog();
+    },
     tick() {
       const pending = [...timers.values()];
       timers.clear();
@@ -170,6 +187,34 @@ test('the wave skips a slow startup at most three times in a row', async () => {
   assert.equal(p.driver.snapshot().notices, 3);
   assert.equal(p.driver.snapshot().state.phase, 'error');
   assert.equal(p.timers.size, 0);
+});
+
+test('a silent startup reopens once, then returns actions instead of leaving the spinner', async () => {
+  const p = await playerRecovery();
+  p.driver.startup();
+  p.advance(8999);
+  assert.equal(p.driver.snapshot().plays, 0);
+  p.advance(1);
+  assert.equal(p.driver.snapshot().plays, 1);
+  p.advance(9000);
+  assert.equal(p.driver.snapshot().state.phase, 'error');
+  assert.match(p.driver.snapshot().state.error, /не успел загрузиться/);
+});
+
+test('startup gives a growing buffer more time, and healthy playback is never reopened', async () => {
+  const p = await playerRecovery();
+  p.advance(50000);
+  assert.equal(p.driver.snapshot().state.phase, 'playing');
+  assert.equal(p.driver.snapshot().plays, 0);
+  p.driver.startup();
+  for (let i = 0; i < 3; i++) {
+    p.advance(7000);
+    p.driver.bufferProgress();
+  }
+  assert.equal(p.driver.snapshot().plays, 0);
+  assert.equal(p.driver.snapshot().state.phase, 'resolving');
+  p.advance(1000);
+  assert.equal(p.driver.snapshot().state.phase, 'error');
 });
 
 test('cancelling startup prevents a later automatic skip', async () => {

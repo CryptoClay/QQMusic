@@ -126,7 +126,7 @@ async def stream(ref: str, request: Request, q: str | None = None, full: bool = 
     ahead = request.headers.get("x-qqmusic-prefetch", request.headers.get("x-homemusic-prefetch")) == "1"
     try:
         selected = await _choose(ref, full_only=full, user=user, background=ahead)
-        m = await listen.open_media(selected.ref, rng or None, ahead=ahead, quality=q, full_only=full)
+        m = await listen.open_media(selected, rng or None, ahead=ahead, quality=q, full_only=full)
     except listen.ListenError as e:
         raise HTTPException(e.status, str(e)) from e
     if m.choice.kind == "full" and not ahead and (not rng or rng.startswith("bytes=0-")):

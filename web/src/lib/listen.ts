@@ -368,6 +368,14 @@ function el(): HTMLAudioElement {
     sync();
   });
   a.addEventListener('durationchange', sync);
+  a.addEventListener('progress', () => {
+    if (audio !== a || startupBegan === undefined || !a.buffered.length) return;
+    const available = a.buffered.end(a.buffered.length - 1);
+    if (available > startupBufferedEnd) {
+      startupBufferedEnd = available;
+      lastAudioProgress = Date.now();
+    }
+  });
   a.addEventListener('play', () => { stopPreview(); pauseNative(); });
   a.addEventListener('playing', () => {
     if (audio !== a || !state.track || !a.getAttribute('src') || a.paused) return;
@@ -403,7 +411,7 @@ function el(): HTMLAudioElement {
   });
   // Pauses from outside (audio focus, lock screen); switching tracks also fires one, during 'resolving'.
   a.addEventListener('pause', () => {
-    if (audio !== a) return;
+    if (audio !== a || !a.paused) return;
     suspendClock();
     if (!a.ended && !a.error && (state.phase === 'playing' || state.phase === 'loading')) set({ phase: 'paused' });
   });
@@ -438,6 +446,11 @@ export function setStopAfterTrack(value:boolean){stopAfterTrack=value;}
 export function setPlaybackGate(gate:(()=>boolean)|null){playbackGate=gate;}
 export function playListening(){resume();}
 
+export function restartLoadingTrack() {
+  if (!state.track || (state.phase !== 'loading' && state.phase !== 'resolving')) return;
+  start(state.queue, state.index, state.position);
+}
+
 function play(a: HTMLAudioElement) {
   if (playbackGate && !playbackGate()) return;
   claimBackgroundAudio(a);
@@ -456,6 +469,11 @@ function play(a: HTMLAudioElement) {
 
 const WAVE_START_TIMEOUT_MS = 14000;
 const MAX_WAVE_START_SKIPS = 3;
+const START_IDLE_MS = 9000;
+const START_LIMIT_MS = 22000;
+const BUFFER_IDLE_MS = 35000;
+let startupBegan: number | undefined;
+let startupBufferedEnd = 0;
 let waveStartTimer: number | undefined;
 let consecutiveWaveSkips = 0;
 let waveHasPlayed = false;
@@ -467,6 +485,7 @@ let lastAudioProgress = Date.now();
 let recoveredFrom = 0;
 let waveReadiness: { context: string; tracks: ReadonlyMap<string, WaveReadiness> } | undefined;
 function cancelRecovery() {
+  startupBegan = undefined;
   window.clearTimeout(waveStartTimer);
   waveStartTimer = undefined;
   streamDiagnosis?.abort();
@@ -474,6 +493,11 @@ function cancelRecovery() {
   window.clearTimeout(recoveryTimer);
   recoveryTimer = undefined;
   resumeOnConnection = false;
+}
+function beginStartup() {
+  startupBegan = Date.now();
+  startupBufferedEnd = 0;
+  lastAudioProgress = startupBegan;
 }
 function armWaveStart(a: HTMLAudioElement) {
   if (waveHasPlayed || !state.context.startsWith('wave:') || waveStartTimer !== undefined) return;
@@ -516,6 +540,10 @@ function reopenStream(a: HTMLAudioElement) {
   if (audio !== a || !state.track) return;
   pendingSeek = Math.max(0, state.position);
   recoveredFrom = pendingSeek;
+  if (!waveHasPlayed) {
+    if (startupBegan === undefined) beginStartup();
+    startupBufferedEnd = 0;
+  }
   a.src = listenStreamUrl(state.track.ref) + '&retry=' + Date.now();
   lastAudioProgress = Date.now();
   set({ phase: 'loading', error: null });
@@ -588,12 +616,30 @@ window.addEventListener('online', () => {
     reopenStream(audio);
   }
 });
-window.setInterval(() => {
-  if (audio && state.track && (state.phase === 'loading' || state.phase === 'resolving') && Date.now() - lastAudioProgress > 35000) {
-    lastAudioProgress = Date.now();
-    recoverStream(audio);
+function watchStartup() {
+  const a = audio;
+  if (!a || !state.track || (state.phase !== 'loading' && state.phase !== 'resolving')) return;
+  const now = Date.now();
+  const idle = now - lastAudioProgress;
+  if (startupBegan !== undefined && !state.context.startsWith('wave:')) {
+    if (!navigator.onLine) {
+      recoverStream(a);
+      return;
+    }
+    const expired = now - startupBegan >= START_LIMIT_MS;
+    if (!expired && (idle < START_IDLE_MS || streamDiagnosis || recoveryTimer !== undefined)) return;
+    if (!expired && recoveryAttempts === 0) {
+      recoveryAttempts++;
+      reopenStream(a);
+      return;
+    }
+    stopFailedStream(a, 'Трек не успел загрузиться. Повторите попытку или включите следующий.');
+  } else if (startupBegan === undefined && idle >= BUFFER_IDLE_MS && !streamDiagnosis) {
+    lastAudioProgress = now;
+    recoverStream(a);
   }
-}, 5000);
+}
+window.setInterval(watchStartup, 1000);
 
 /** Keep the same media element across tracks to preserve permission to play. */
 let fadingTail: HTMLAudioElement | null = null;
@@ -623,6 +669,7 @@ function start(queue: readonly ListenTrack[], index: number, position = 0, autop
   set({ track, queue, index, context: listContext, phase: autoplay ? 'resolving' : 'paused', info: null, error: null, position, duration: track.duration_s ?? 0 });
   a.src = listenStreamUrl(track.ref);
   if (autoplay) {
+    beginStartup();
     armWaveStart(a);
     play(a);
   } else {
@@ -1143,8 +1190,10 @@ function resume() {
     return start(state.queue, state.index, state.position);
   }
   if (state.phase === 'ended') return start(state.queue, state.index);
+  lastAudioProgress = Date.now();
+  if (!waveHasPlayed) beginStartup();
   set({ phase: state.info || state.position ? 'loading' : 'resolving' });
-  if (!state.position) armWaveStart(a);
+  armWaveStart(a);
   play(a);
 }
 

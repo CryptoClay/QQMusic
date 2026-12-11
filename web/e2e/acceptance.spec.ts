@@ -276,11 +276,31 @@ test('mobile artwork gestures, cover fallback and automatic lyrics work together
   await artwork.evaluate((node) => { (node as HTMLElement).setPointerCapture = () => {}; });
   await swipe(12, -105);
   await expect(title).toHaveText(first);
-  await swipe(-100, 8);
+  await swipe(-31, 10);
   await expect(title).not.toHaveText(first);
   await expect.poll(() => new Set(lyrics).size).toBeGreaterThan(1);
-  await swipe(100, 8);
+  await swipe(32, 8);
   await expect(title).toHaveText(first);
+});
+
+test('a silent source exposes controls and playback recovers without switching songs', async ({page}, testInfo) => {
+  test.skip(testInfo.project.name !== 'chromium', 'startup recovery against the test server');
+  await page.setExtraHTTPHeaders({'x-qqmusic-fixture':'slow-start'});
+  const retried = page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    return url.pathname === '/api/listen/stream' && url.searchParams.has('retry');
+  });
+  await audioProbe(page);
+  const errors = await login(page);
+  await playlist(page);
+  await page.getByRole('button', {name:'Слушать', exact:true}).first().click();
+  await page.goto('/#/player');
+  await expect(page.getByRole('button', {name:'Перезапустить загрузку', exact:true})).toBeVisible();
+  await expect(page.getByRole('button', {name:'Следующий', exact:true})).toBeVisible();
+  expect(new URL((await retried).url()).searchParams.get('ref')).toBe('nd:nd1');
+  await expect.poll(async () => (await audioState(page))?.time ?? 0).toBeGreaterThan(0.5);
+  await expect(page.getByRole('heading', {name:'Северный свет', exact:true})).toBeVisible();
+  expect(errors).toEqual([]);
 });
 
 test('iOS 18 uses an attached system audio element and keeps playing on visibility change', async ({page}, testInfo) => {
