@@ -151,9 +151,10 @@ test('settings navigate without the router hash and keep keyboard controls acces
 });
 
 
-test('a large favorites collection keeps bounded DOM rows and the full playback queue', async ({page}) => {
+test('a large favorites collection keeps bounded DOM rows and the full playback queue', async ({page}, testInfo) => {
   await page.setExtraHTTPHeaders({'x-qqmusic-fixture':'large-favorites'});
-  await page.addInitScript(() => {
+  const legacyIOS = testInfo.project.name === 'webkit-mobile';
+  if (legacyIOS) await page.addInitScript(() => {
     Object.defineProperty(navigator, 'userAgent', {value:'Mozilla/5.0 (iPhone; CPU iPhone OS 16_7_13 like Mac OS X)'});
     if (typeof AudioContext !== 'undefined') {
       const prototype = AudioContext.prototype;
@@ -179,7 +180,7 @@ test('a large favorites collection keeps bounded DOM rows and the full playback 
   await search.fill('');
   await page.getByRole('button', {name:'Слушать «Избранное №0001»', exact:true}).click();
   await expect.poll(async () => (await audioState(page))?.time ?? 0).toBeGreaterThan(0.5);
-  expect(await page.evaluate(() => (window as any).__graphCalls ?? 0)).toBe(0);
+  if (legacyIOS) expect(await page.evaluate(() => (window as any).__graphCalls ?? 0)).toBe(0);
   await page.goto('/#/player');
   const queue = page.getByRole('region', {name:'Очередь', exact:true});
   await expect(queue.getByText('Далее: 1457', {exact:true})).toBeVisible();
