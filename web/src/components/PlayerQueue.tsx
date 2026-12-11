@@ -157,7 +157,7 @@ export const PlayerQueue = memo(function PlayerQueue() {
                   i + 1
                 )}
               </span>
-              <Cover src={track.cover_small_url || track.cover_url} size={40} alt="" />
+              <Cover src={track.cover_small_url || track.cover_url} fallbacks={[track.cover_url]} size={40} alt="" />
               <span className="min-w-0 flex-1">
                 <span className={cx('block truncate text-sm font-medium', i === index && 'text-accent')}>
                   {track.title}

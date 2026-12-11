@@ -63,7 +63,8 @@ export function MiniPlayer() {
   const title = (
     <>
       <Cover
-        src={track.cover_small_url || track.cover_url}
+        src={track.cover_small_url || track.cover_url || info?.cover_url}
+        fallbacks={[track.cover_url, info?.cover_url]}
         size={desktop ? 56 : 44}
         alt=""
         className="player-cover shrink-0 !rounded-lg"

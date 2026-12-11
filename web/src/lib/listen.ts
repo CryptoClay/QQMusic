@@ -370,7 +370,7 @@ function el(): HTMLAudioElement {
   a.addEventListener('durationchange', sync);
   a.addEventListener('play', () => { stopPreview(); pauseNative(); });
   a.addEventListener('playing', () => {
-    if (audio !== a) return;
+    if (audio !== a || !state.track || !a.getAttribute('src') || a.paused) return;
     cancelRecovery();
     waveHasPlayed = true;
     consecutiveWaveSkips = 0;
@@ -396,13 +396,16 @@ function el(): HTMLAudioElement {
   a.addEventListener('waiting', () => {
     if (audio !== a) return;
     suspendClock();
-    if (state.phase === 'playing') set({ phase: 'loading' });
+    if (state.phase === 'playing') {
+      lastAudioProgress = Date.now();
+      set({ phase: 'loading' });
+    }
   });
   // Pauses from outside (audio focus, lock screen); switching tracks also fires one, during 'resolving'.
   a.addEventListener('pause', () => {
     if (audio !== a) return;
     suspendClock();
-    if (!a.ended && (state.phase === 'playing' || state.phase === 'loading')) set({ phase: 'paused' });
+    if (!a.ended && !a.error && (state.phase === 'playing' || state.phase === 'loading')) set({ phase: 'paused' });
   });
   // the same element plays on: it was unlocked by the first tap, so the next track may start without one
   a.addEventListener('ended', () => {
@@ -419,6 +422,7 @@ function el(): HTMLAudioElement {
     finishFade();
     if (!a.getAttribute('src') || state.phase === 'paused' || state.phase === 'error') return;
     const code = a.error?.code ?? 2;
+    if (code === 1) return;
     if (code === 4) void diagnoseStream(a);
     else recoverStream(a, code);
   });
@@ -1110,10 +1114,16 @@ export function next(): boolean {
   return true;
 }
 
+export function previousTrack(): boolean {
+  if (!hasPrev(state)) return false;
+  start(state.queue, state.index - 1);
+  return true;
+}
+
 /** ⏮: back to the start of the track, or (near its start) the previous track. */
 export function prev() {
-  if (hasPrev(state) && (state.position < RESTART_AFTER_S || state.phase === 'error')) start(state.queue, state.index - 1);
-  else if (state.track) {
+  if ((state.position < RESTART_AFTER_S || state.phase === 'error') && previousTrack()) return;
+  if (state.track) {
     seek(0);
     if (state.phase === 'ended' || state.phase === 'paused') resume();
   }

@@ -18,6 +18,7 @@ from app.catalog.models import CatalogTrack, split_ref
 from app.config import get_settings
 from app.db import session_scope
 from app.imports.resolve import Resolution, _remember, _remembered
+from app.library.artwork import song_cover_url
 from app.library.owned import find_existing
 from app.matching.select import classify_scores, match_catalog
 from app.mixes.sources import Hit
@@ -31,13 +32,11 @@ PARALLEL = 4
 
 def library_track(t) -> CatalogTrack:
     """A library song as a catalog-like track: its Deezer record when it has one, else `nd:<song>`."""
-    if t.deezer_track_id:
-        return CatalogTrack(ref=f"dz:{t.deezer_track_id}", source="dz", id=str(t.deezer_track_id), title=t.title,
-                            artist=t.artist, artists=[t.artist], album_title=t.album, duration_s=t.duration_s,
-                            isrc=t.isrc, explicit=t.explicit)
-    return CatalogTrack(ref=f"nd:{t.nd_song_id}", source="nd", id=str(t.nd_song_id), title=t.title, artist=t.artist,
+    source, ident = ("dz", t.deezer_track_id) if t.deezer_track_id else ("nd", t.nd_song_id)
+    return CatalogTrack(ref=f"{source}:{ident}", source=source, id=str(ident), title=t.title, artist=t.artist,
                         artists=[t.artist], album_title=t.album, duration_s=t.duration_s, isrc=t.isrc,
-                        explicit=t.explicit)
+                        explicit=t.explicit, cover_url=song_cover_url(t.nd_song_id, 1000),
+                        cover_small_url=song_cover_url(t.nd_song_id))
 
 
 def external_id(hit: Hit) -> str:

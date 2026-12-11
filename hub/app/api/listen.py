@@ -12,6 +12,7 @@ from starlette.background import BackgroundTask
 from app import listen
 from app.api.schemas import ListenOut, ListenPrefetchIn, ListenPrefetchOut
 from app.auth import current_user
+from app.library.artwork import song_cover_url
 from app.models import User
 
 router = APIRouter(prefix="/api/listen", tags=["listen"])
@@ -84,6 +85,7 @@ async def resolve(ref: str, full: bool = False, user: User = Depends(current_use
         bitrate_kbps=cand.bitrate_kbps if cand else None,
         page_url=cand.page_url if cand else None,
         nd_song_id=c.nd_song_id,
+        cover_url=song_cover_url(c.nd_song_id, 1000) or (cand.cover_url if cand else None),
         stream_url=f"/api/listen/stream?ref={quote(c.ref, safe='')}{'&full=1' if full else ''}",
     )
 

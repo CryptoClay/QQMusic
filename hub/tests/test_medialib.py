@@ -268,6 +268,23 @@ async def test_cover_is_proxied_as_the_user(env):
     assert (p["id"], p["size"], p["u"]) == ("al-alK", "300", "admin")
 
 
+async def test_song_cover_falls_back_to_the_imported_album_image(env):
+    from io import BytesIO
+
+    from PIL import Image
+
+    from app.library.importer import library_abs
+
+    image = library_abs("Кино/cover.jpg")
+    image.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (480, 240), "#c5522d").save(image)
+    env["state"]["fail"]["getCoverArt"] = 70
+    r = await env["client"].get("/api/nd/cover/mf-ndK", params={"size": 120})
+    assert r.status_code == 200, r.text
+    assert r.headers["content-type"] == "image/jpeg"
+    assert Image.open(BytesIO(r.content)).size == (120, 60)
+
+
 async def test_library_needs_a_session(hub_env):
     from app.main import create_app
 

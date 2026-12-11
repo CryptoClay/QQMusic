@@ -173,12 +173,14 @@ async def test_lyrics_provider_404_success_and_failure_are_bounded(cloud):
     found = await client.get("/api/music/lyrics/find", params={"artist": "Artist", "title": "Song", "duration": 100})
     assert found.status_code == 200 and found.json()["found"]
     assert route.calls.last.request.url.params["duration"] == "100"
+    assert (await client.get("/api/music/lyrics/find", params={"artist": "Artist", "title": "Song", "duration": 100})).json() == found.json()
+    assert route.call_count == 1
     route.respond(404)
     assert (await client.get("/api/music/lyrics/find", params={"artist": "A", "title": "S"})).json() == {"found": False}
     route.respond(200, content=b"x" * 256001)
-    assert (await client.get("/api/music/lyrics/find", params={"artist": "A", "title": "S"})).status_code == 502
+    assert (await client.get("/api/music/lyrics/find", params={"artist": "A", "title": "Oversized"})).status_code == 502
     route.respond(200, json=[])
-    assert (await client.get("/api/music/lyrics/find", params={"artist": "A", "title": "S"})).status_code == 502
+    assert (await client.get("/api/music/lyrics/find", params={"artist": "A", "title": "Invalid"})).status_code == 502
 
 
 async def test_personal_recap_uses_measured_attempts_and_never_other_user(cloud):

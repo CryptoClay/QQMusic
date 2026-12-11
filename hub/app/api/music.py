@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import calendar
+import hashlib
 import io
 import json
 from datetime import datetime, timedelta
@@ -18,6 +19,7 @@ from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import admin_user, current_user
+from app.catalog.cache import cache_get, cache_set
 from app.db import get_session, session_scope
 from app.insights import analytics, launches, names
 from app.models import (
@@ -354,9 +356,12 @@ async def find_lyrics(
     duration: int | None = Query(None, ge=1, le=3600),
     user: User = Depends(current_user),
 ):
-    params = {"artist_name": artist, "track_name": title}
+    params = {"artist_name": artist.strip(), "track_name": title.strip()}
     if duration:
         params["duration"] = str(duration)
+    cache_key = "lyrics:" + hashlib.sha256(json.dumps(params, sort_keys=True).encode()).hexdigest()
+    if (hit := await cache_get(cache_key)) is not None:
+        return hit
     try:
         async with (
             asyncio.timeout(8),
@@ -366,28 +371,30 @@ async def find_lyrics(
         ):
             async with client.stream("GET", "https://lrclib.net/api/get", params=params) as result:
                 if result.status_code == 404:
-                    return {"found": False}
+                    missing = {"found": False}
+                    await cache_set(cache_key, missing, 6 * 3600)
+                    return missing
                 result.raise_for_status()
                 raw = bytearray()
                 async for chunk in result.aiter_bytes():
                     raw.extend(chunk)
                     if len(raw) > 256000:
                         raise ValueError
-            import json
-
             data = json.loads(raw)
             if not isinstance(data, dict) or any(
                 data.get(field) is not None and not isinstance(data[field], str)
                 for field in ("plainLyrics", "syncedLyrics")
             ):
                 raise ValueError
-        return {
+        lyrics = {
             "found": True,
             "plain_lyrics": str(data.get("plainLyrics") or "")[:40000],
             "synced_lyrics": str(data.get("syncedLyrics") or "")[:40000],
             "source": f"https://lrclib.net/api/get/{int(data['id'])}",
             "instrumental": bool(data.get("instrumental")),
         }
+        await cache_set(cache_key, lyrics, 7 * 86400)
+        return lyrics
     except (httpx.HTTPError, TimeoutError, ValueError, KeyError, TypeError):
         raise HTTPException(502, "Сервис текстов сейчас недоступен. Можно добавить текст вручную") from None
 

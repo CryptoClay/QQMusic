@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime
-from urllib.parse import quote
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -17,10 +16,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.schemas import NdAlbumOut, NdArtistOut, NdArtistPageOut, NdHomeOut, NdLikedOut, NdSongOut
 from app.auth import current_user, user_navidrome
-from app.db import get_session
+from app.db import get_session, session_scope
+from app.library.artwork import cover_url, song_cover_url
+from app.library.importer import library_abs
+from app.library.tagger import prepare_cover, read_cover
 from app.library.navidrome import NavidromeClient, SubsonicError
 from app.mixes.resolve import library_track
-from app.models import CatalogCache, ImportItem, Track, User
+from app.models import Album, CatalogCache, ImportItem, Track, User
 
 router = APIRouter(prefix="/api/nd", tags=["medialib"])
 
@@ -29,10 +31,6 @@ HOME_ROW = 15
 HOME_RADIO = 30
 SMALL_COVER = 300
 BIG_COVER = 1000
-
-
-def cover_url(cover_id: str | None, size: int = SMALL_COVER) -> str | None:
-    return f"/api/nd/cover/{quote(cover_id, safe='')}?size={size}" if cover_id else None
 
 
 def album_out(a: dict) -> NdAlbumOut:
@@ -70,7 +68,8 @@ async def songs_out(s: AsyncSession, songs: list[dict]) -> list[NdSongOut]:
             duration_s=x.get("duration"), track_no=x.get("track"), disc_no=x.get("discNumber"),
             isrc=(x.get("isrc") or [None])[0] if isinstance(x.get("isrc"), list) else x.get("isrc"),
             explicit=t.explicit if t is not None else None,
-            cover_url=cover_url(x.get("coverArt"), BIG_COVER), cover_small_url=cover_url(x.get("coverArt")),
+            cover_url=cover_url(x.get("coverArt"), BIG_COVER) or song_cover_url(sid, BIG_COVER),
+            cover_small_url=cover_url(x.get("coverArt")) or song_cover_url(sid),
             owned=True, library_track_id=t.id if t is not None else None, nd_song_id=sid,
             nd_album_id=x.get("albumId"), nd_artist_id=x.get("artistId"),
         ))
@@ -220,16 +219,47 @@ async def liked(user: User = Depends(current_user), s: AsyncSession = Depends(ge
 
 @router.get("/cover/{cover_id}")
 async def cover(cover_id: str, size: int | None = Query(None, ge=32, le=1500), user: User = Depends(current_user)):
-    """A Navidrome cover (getCoverArt), so the page needs no Navidrome credentials."""
+    """Proxy Navidrome artwork; fall back to the Hub's library for song covers."""
     nd = user_navidrome(user)
+    headers = {"Cache-Control": "private, max-age=86400", "Vary": "Cookie"}
+    upstream_error = False
     try:
         url, params = nd.cover_art_url_params(cover_id, size)
-        r = await nd.http.get(url, params=params)
-    except httpx.HTTPError as e:
-        raise HTTPException(502, "Navidrome не отвечает") from e
+        r = await nd.http.get(url, params=params, timeout=5)
+        kind = r.headers.get("content-type", "")
+        if r.status_code == 200 and kind.startswith("image/") and r.content:
+            return Response(r.content, media_type=kind, headers=headers)
+        if r.status_code in (401, 403):
+            raise HTTPException(r.status_code, "Нет доступа к обложке")
+        upstream_error = r.status_code >= 500
+    except httpx.HTTPError:
+        upstream_error = True
     finally:
         await nd.aclose()
-    kind = r.headers.get("content-type", "")
-    if r.status_code != 200 or not kind.startswith("image/"):
-        raise HTTPException(404, "Нет обложки")
-    return Response(r.content, media_type=kind, headers={"Cache-Control": "private, max-age=86400"})
+    if cover_id.startswith("mf-"):
+        async with session_scope() as s:
+            row = (await s.execute(select(Track.path, Album.cover_path).outerjoin(Album, Track.album_id == Album.id)
+                                   .where(Track.nd_song_id == cover_id[3:]).limit(1))).first()
+        if row:
+            raw = await asyncio.to_thread(_local_artwork, row.path, row.cover_path, size or BIG_COVER)
+            if raw:
+                return Response(raw, media_type="image/jpeg", headers=headers)
+    if upstream_error:
+        raise HTTPException(502, "Navidrome не отвечает")
+    raise HTTPException(404, "Нет обложки")
+
+
+def _local_artwork(track_path: str, cover_path: str | None, size: int) -> bytes | None:
+    path = library_abs(track_path)
+    for image in (library_abs(cover_path) if cover_path else None, path.with_name("cover.jpg")):
+        if image is None:
+            continue
+        try:
+            return prepare_cover(image.read_bytes(), max_px=size)
+        except (OSError, ValueError):
+            continue
+    try:
+        cover = read_cover(path)
+        return prepare_cover(cover, max_px=size) if cover else None
+    except (OSError, ValueError):
+        return None

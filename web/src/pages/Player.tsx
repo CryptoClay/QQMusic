@@ -1,6 +1,6 @@
 import { DeviceButton, SleepButton } from '../components/PlayerTools';
 import { openPlayerTool } from '../lib/playerTools';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../components/Icon';
 import { LikeButton } from '../components/LikeButton';
 import { MusicTrack } from '../components/MusicTrack';
@@ -11,7 +11,8 @@ import { usePreparation } from '../components/Preparation';
 import { Button, Cover, Empty, IconButton, cx } from '../components/ui';
 import { useMusicSettings, type RadioMode } from '../lib/music';
 import { useDesktop } from '../lib/desktop';
-import { downloadRef, hasNext, next, playListening, seek, stopListening, useListen } from '../lib/listen';
+import { downloadRef, hasNext, next, playListening, previousTrack, seek, stopListening, useListen } from '../lib/listen';
+import { swipeTrack } from '../lib/playbackRecovery';
 import { providerLabel } from '../lib/format';
 import { Link, enc, goBack, useRoute } from '../lib/router';
 import { addRec, hideRec } from '../lib/smartShuffle';
@@ -23,7 +24,6 @@ export function PlayerPage() {
   const info = useListen((s) => s.info);
   const error = useListen((s) => s.error);
   const position = useListen((s) => s.position);
-  const duration = useListen((s) => s.duration);
   const context = useListen((s) => s.context);
   const canSkip = useListen((s) => hasNext(s) || (s.repeat === 'all' && s.queue.length > 1 && !s.context.startsWith('wave:')));
   const downloaded = useListen((s) => (s.track ? s.downloads.get(s.track.ref) : undefined));
@@ -32,6 +32,10 @@ export function PlayerPage() {
   const requestedPanel = route.query.get('panel');
   const [panel, setPanel] = useState<'queue' | 'lyrics'>(requestedPanel === 'lyrics' ? 'lyrics' : 'queue');
   useEffect(() => setPanel(requestedPanel === 'lyrics' ? 'lyrics' : 'queue'), [requestedPanel]);
+  const inspector = useRef<HTMLElement>(null);
+  const controls = useRef<HTMLElement>(null);
+  const gesture = useRef<{ id: number; x: number; y: number; at: number } | null>(null);
+  const [coverTransition, setCoverTransition] = useState<'next' | 'prev'>();
   const [busy, setBusy] = useState(false);
   const [radioMode, setRadioMode] = useState<RadioMode | null>(null);
   const { starting } = useWave();
@@ -52,7 +56,12 @@ export function PlayerPage() {
         </Empty>
       </div>
     );
-  const cover = track.cover_url || track.cover_small_url;
+  const cover = track.cover_url || info?.cover_url || track.cover_small_url;
+  const ndSongId = info?.nd_song_id || track.nd_song_id || (track.ref.startsWith('nd:') ? track.ref.slice(3) : null);
+  const openPanel = (value: 'queue' | 'lyrics') => {
+    setPanel(value);
+    inspector.current?.scrollIntoView({ block: 'start', behavior: 'auto' });
+  };
   const owned = info?.kind === 'library';
   const source = owned
     ? 'Из вашей библиотеки'
@@ -80,10 +89,10 @@ export function PlayerPage() {
       )}
     >
       <div className="pointer-events-none fixed inset-0 -z-10 overflow-hidden bg-[#121212]" aria-hidden="true">
-        {cover && <img src={cover} alt="" className="h-full w-full scale-125 object-cover opacity-25 blur-[90px]" />}
+        {desktop && cover && <img src={cover} alt="" className="h-full w-full scale-125 object-cover opacity-25 blur-[90px]" />}
         <div className="absolute inset-0 bg-gradient-to-b from-black/10 via-[#121212]/60 to-[#121212]" />
       </div>
-      <header className="mx-auto flex h-20 max-w-[1160px] items-center justify-between gap-3">
+      <header className="mx-auto flex h-14 lg:h-20 max-w-[1160px] items-center justify-between gap-3">
         <IconButton
           icon="down"
           label="Свернуть"
@@ -114,15 +123,51 @@ export function PlayerPage() {
         />
       </header>
       <div className="mx-auto grid max-w-[1100px] items-start gap-8 pb-5 lg:grid-cols-[minmax(0,1fr)_minmax(340px,.85fr)] lg:gap-14 xl:gap-20">
-        <section className="min-w-0" aria-label="Сейчас играет">
-          <div className="mx-auto mt-2 w-full max-w-[min(76vw,390px)] lg:max-w-[min(44dvh,420px)]">
-            <Cover
-              src={cover}
-              alt={track.title}
-              className="player-art aspect-square w-full !rounded-2xl shadow-[0_24px_80px_#0009]"
-            />
+        <section ref={controls} className="min-w-0" aria-label="Сейчас играет">
+          <div
+            className="player-art-window mx-auto mt-2 w-full select-none"
+            data-player-swipe
+            onPointerDown={(e) => {
+              if (!e.isPrimary || (e.pointerType !== 'touch' && e.pointerType !== 'pen')) return;
+              gesture.current = { id: e.pointerId, x: e.clientX, y: e.clientY, at: performance.now() };
+              e.currentTarget.setPointerCapture(e.pointerId);
+            }}
+            onPointerMove={(e) => {
+              const start = gesture.current;
+              if (!start || start.id !== e.pointerId) return;
+              const dx = e.clientX - start.x;
+              if (Math.abs(dx) > Math.abs(e.clientY - start.y) * 1.6) {
+                e.currentTarget.style.setProperty('--cover-drag-x', `${Math.max(-48, Math.min(48, dx * 0.32))}px`);
+              }
+            }}
+            onPointerCancel={(e) => {
+              gesture.current = null;
+              e.currentTarget.style.removeProperty('--cover-drag-x');
+            }}
+            onLostPointerCapture={(e) => {
+              gesture.current = null;
+              e.currentTarget.style.removeProperty('--cover-drag-x');
+            }}
+            onPointerUp={(e) => {
+              const start = gesture.current;
+              if (!start || start.id !== e.pointerId) return;
+              gesture.current = null;
+              e.currentTarget.style.removeProperty('--cover-drag-x');
+              const direction = swipeTrack(e.clientX - start.x, e.clientY - start.y, performance.now() - start.at);
+              if (direction && (direction === 'next' ? next() : previousTrack())) setCoverTransition(direction);
+            }}
+          >
+            <div key={track.ref} data-direction={coverTransition} className="player-art-slide">
+              <Cover
+                src={cover}
+                fallbacks={[track.cover_small_url, info?.cover_url, ndSongId && `/api/nd/cover/${enc(`mf-${ndSongId}`)}?size=300`]}
+                eager
+                alt={track.title}
+                className="player-art aspect-square w-full !rounded-2xl"
+              />
+            </div>
           </div>
-          <div className="mx-auto mt-7 max-w-lg">
+          <div className="mx-auto mt-4 max-w-lg lg:mt-7">
             <div className="flex items-center gap-4">
               <div className="min-w-0 flex-1">
                 <h1
@@ -155,10 +200,10 @@ export function PlayerPage() {
                 size={25}
               />
             </div>
-            <div className="mt-5">
+            <div className="mt-3 lg:mt-5">
               <SeekBar />
             </div>
-            <div className="mt-4">
+            <div className="mt-2 lg:mt-4">
               <Transport large />
             </div>
             <p
@@ -172,7 +217,11 @@ export function PlayerPage() {
               <Button small icon="refresh" onClick={playListening}>Повторить</Button>
               {canSkip && <Button small onClick={next}>Следующий</Button>}
             </div>}
-            <div className="mt-4 flex items-center justify-between gap-3 border-t border-white/[.07] pt-3">
+            <div className="mt-2 flex flex-wrap justify-center gap-1 lg:hidden">
+              <Button small variant="ghost" icon="queue" onClick={() => openPanel('queue')}>Очередь</Button>
+              <Button small variant="ghost" icon="lyrics" onClick={() => openPanel('lyrics')}>Текст песни</Button>
+            </div>
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-t border-white/[.07] pt-3">
               <div className="flex items-center gap-1">
                 {owned || downloaded ? (
                   <span className="flex items-center gap-1.5 text-xs text-muted">
@@ -239,7 +288,10 @@ export function PlayerPage() {
             )}
           </div>
         </section>
-        <aside className="player-inspector min-w-0 overflow-hidden rounded-2xl border border-white/[.08] bg-[#202020]/90 lg:mt-2">
+        <aside ref={inspector} className="player-inspector min-w-0 scroll-mt-4 overflow-hidden rounded-2xl border border-white/[.08] bg-[#202020]/90 lg:mt-2">
+          <div className="border-b border-white/[.07] px-3 py-1 lg:hidden">
+            <Button small variant="ghost" icon="back" onClick={() => controls.current?.scrollIntoView({ block: 'start', behavior: 'auto' })}>К плееру</Button>
+          </div>
           <div role="tablist" aria-label="Панель плеера" className="flex gap-6 border-b border-white/[.07] px-5">
             {(['queue', 'lyrics'] as const).map((value) => (
               <button
@@ -277,7 +329,9 @@ export function PlayerPage() {
                 refId={track.ref}
                 title={track.title}
                 artist={track.artist}
-                duration={duration}
+                autoArtist={info?.artist}
+                autoTitle={info?.title}
+                duration={info?.duration_s ?? track.duration_s ?? undefined}
                 position={position}
                 onSeek={seek}
                 playedRef={info?.ref}

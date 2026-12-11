@@ -415,6 +415,7 @@ export interface ListenOut {
   page_url?: string | null;
   /** library: the Navidrome song (♥), once Navidrome has scanned the file */
   nd_song_id?: string | null;
+  cover_url?: string | null;
   /** audio with Range support (same session cookie) */
   stream_url: string;
 }

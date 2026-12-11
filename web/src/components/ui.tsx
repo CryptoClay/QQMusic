@@ -225,6 +225,8 @@ export function ProgressBar({ value, className }: { value: number; className?: s
 
 export function Cover({
   src,
+  fallbacks,
+  eager = false,
   alt = '',
   size,
   round,
@@ -232,17 +234,22 @@ export function Cover({
   icon = 'note',
 }: {
   src?: string | null;
+  fallbacks?: readonly (string | null | undefined)[];
+  eager?: boolean;
   alt?: string;
   size?: number;
   round?: boolean;
   className?: string;
   icon?: IconName;
 }) {
-  const [failed, setFailed] = useState(false);
-  useEffect(() => setFailed(false), [src]);
+  const sources = [...new Set([src, ...(fallbacks ?? [])].filter((url): url is string => !!url))];
+  const identity = JSON.stringify(sources);
+  const [failure, setFailure] = useState<{ identity: string; index: number }>();
+  const index = failure?.identity === identity ? failure.index : 0;
+  const url = sources[index];
   const style = size ? { width: size, height: size } : undefined;
   const shape = round ? 'rounded-full' : 'rounded-md';
-  if (!src || failed) {
+  if (!url) {
     return (
       <div className={cx('flex shrink-0 items-center justify-center bg-raised text-dim', shape, className)} style={style} role="img" aria-label={alt || undefined}>
         <Icon name={icon} size={size ? Math.max(16, Math.round(size * 0.4)) : 28} />
@@ -251,12 +258,14 @@ export function Cover({
   }
   return (
     <img
-      src={src}
+      key={url}
+      src={url}
       alt={alt}
-      loading="lazy"
+      loading={eager ? 'eager' : 'lazy'}
       decoding="async"
       referrerPolicy="no-referrer"
-      onError={() => setFailed(true)}
+      draggable={false}
+      onError={() => setFailure({ identity, index: index + 1 })}
       className={cx('shrink-0 bg-raised object-cover', shape, className)}
       style={style}
     />

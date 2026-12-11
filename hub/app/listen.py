@@ -88,7 +88,8 @@ LOCAL_DIR = "listen"  # under staging: server copies, and copies of files of sou
 LOCAL_KEEP_S = MEM_TTL_S  # a copy, since its last use
 LOCAL_MAX_BYTES = 500 * 2**20
 LOCAL_MEDIA_TYPES = {".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".mp4": "audio/mp4", ".opus": "audio/ogg",
-                     ".ogg": "audio/ogg", ".webm": "audio/webm", ".flac": "audio/flac"}
+                     ".ogg": "audio/ogg", ".webm": "audio/webm", ".flac": "audio/flac",
+                     ".wav": "audio/wav", ".aac": "audio/aac", ".aif": "audio/aiff", ".aiff": "audio/aiff"}
 COPY_NAME = "stream"  # a server copy, in the folder of its ref under LOCAL_DIR
 COPY_CHUNK = 64 * 1024  # what a stream reads from a server copy at once
 COPY_RESUMES = 4  # a dropped upstream connection is resumed this many times in a row (with no progress between)
@@ -274,7 +275,8 @@ async def open_media(ref: str, range_header: str | None, *, ahead: bool = False,
     for retry in (False, True):
         if c.kind == "library":
             assert c.path is not None
-            return await _lighten(c, Media(c, path=c.path), c.path, _library_ident(c.path), ahead) if lite                 else Media(c, path=c.path)
+            media = Media(c, path=c.path, media_type=local_media_type(c.path))
+            return await _lighten(c, media, c.path, _library_ident(c.path), ahead) if lite else media
         if _downloads_only(c):
             await _predownload(c)
             _heard(c)
@@ -1169,7 +1171,8 @@ async def _from_copy(c: Choice, cp: _Copy, range_header: str | None, *, foregrou
         return Media(c, status=416, headers={"content-range": f"bytes */{cp.size}"})
     first, last = rng or (0, cp.size - 1)
     if first > cp.have + SEEK_WAIT_BYTES:
-        return None
+        resp, src = await _open_exact_range(c, cp.cand, first, last, cp.size)
+        return _upstream_media(c, resp, src)
     if foreground and 0 < first >= cp.have and not cp.settled():
         try:
             await asyncio.wait_for(cp.until(lambda: cp.have > first or cp.settled()), SEEK_COPY_WAIT_S)
@@ -1177,14 +1180,11 @@ async def _from_copy(c: Choice, cp: _Copy, range_header: str | None, *, foregrou
             # A seek should not sit behind a slow sequential download. Keep using the copy
             # if the provider cannot serve this exact range from the same file.
             try:
-                resp, src = await open_stream(replace(c, alternates=[]), f"bytes={first}-{last}")
+                resp, src = await _open_exact_range(c, cp.cand, first, last, cp.size)
             except (ListenError, httpx.HTTPError):
                 pass
             else:
-                if (_same_file(c.candidate, cp.cand) and resp.status_code == 206
-                        and resp.headers.get("content-range") == f"bytes {first}-{last}/{cp.size}"):
-                    return _upstream_media(c, resp, src)
-                await resp.aclose()
+                return _upstream_media(c, resp, src)
     headers = {"content-length": str(last - first + 1)}
     if rng:
         headers["content-range"] = f"bytes {first}-{last}/{cp.size}"
@@ -1218,9 +1218,9 @@ async def _read_copy(c: Choice, cp: _Copy, first: int, last: int, *, foreground:
             if not cp.readers and not cp.settled():
                 cp.prio.background = True  # nobody plays it any more (a skip): a played track's copy goes first
                 _stir()
-    if pos <= last and _same_file(c.candidate, cp.cand):
-        resp, _ = await open_stream(c, f"bytes={pos}-{last}")
-        async for chunk in _relay(c, resp):
+    if pos <= last:
+        resp, _ = await _open_exact_range(c, cp.cand, pos, last, cp.size)
+        async for chunk in _relay(c, resp, candidate=cp.cand):
             yield chunk
 
 
@@ -1232,13 +1232,30 @@ def _read_at(f, pos: int, n: int) -> bytes:
 def _upstream_media(c: Choice, resp: httpx.Response, src: StreamSource) -> Media:
     headers = {k: resp.headers[k] for k in ("content-length", "content-range") if k in resp.headers}
     ctype = resp.headers.get("content-type", "").split(";")[0].strip().lower()
-    return Media(c, body=_relay(c, resp), status=resp.status_code, headers=headers,
+    return Media(c, body=_relay(c, resp, candidate=c.candidate), status=resp.status_code, headers=headers,
                  media_type=ctype if ctype.startswith("audio/") else src.media_type, close=resp.aclose)
 
 
-async def _relay(c: Choice, resp: httpx.Response) -> AsyncIterator[bytes]:
+async def _open_exact_range(c: Choice, cand: Candidate | None, first: int, last: int,
+                            total: int | None) -> tuple[httpx.Response, StreamSource]:
+    if cand is not None and not _same_file(c.candidate, cand):
+        raise ListenError(502, "Источник трека сменился. Повторите воспроизведение")
+    fixed = replace(c, alternates=[])
+    resp, src = await open_stream(fixed, f"bytes={first}-{last}")
+    valid_range = _span(resp) == (first, last)
+    if total is not None:
+        valid_range = resp.headers.get("content-range") == f"bytes {first}-{last}/{total}"
+    if resp.status_code == 206 and valid_range:
+        return resp, src
+    await resp.aclose()
+    raise ListenError(502, "Источник не вернул нужную позицию. Повторите воспроизведение")
+
+
+async def _relay(c: Choice, resp: httpx.Response, *, candidate: Candidate | None) -> AsyncIterator[bytes]:
     """The upstream body; a connection the source drops midway is resumed from the byte it broke at."""
     span = _span(resp)
+    raw_total = resp.headers.get("content-range", "").rpartition("/")[2]
+    total = int(raw_total) if raw_total.isdigit() else (span[1] + 1 if span and resp.status_code == 200 else None)
     pos = span[0] if span else 0
     drops = 0
     try:
@@ -1255,7 +1272,7 @@ async def _relay(c: Choice, resp: httpx.Response) -> AsyncIterator[bytes]:
                     raise
                 log.info("listen %s: upstream dropped at byte %d (%r), resuming", c.ref, pos, e)
             await resp.aclose()
-            resp, _ = await open_stream(c, f"bytes={pos}-{span[1]}")
+            resp, _ = await _open_exact_range(c, candidate, pos, span[1], total)
     finally:
         await resp.aclose()
 

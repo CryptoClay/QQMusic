@@ -232,3 +232,28 @@
     animation: none;
   }
 }
+
+.player-art-window {
+  max-width: min(76vw, 390px);
+  max-width: min(76vw, 43svh, 390px);
+  touch-action: pan-y pinch-zoom;
+}
+
+.player-art {
+  box-shadow: 0 18px 36px #0007;
+}
+
+@media (min-width: 1024px) {
+  .player-art-window { max-width: min(44dvh, 420px); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .player-art-window { transform: translateX(var(--cover-drag-x, 0)); }
+  .player-art-slide[data-direction] { animation: player-cover-enter 230ms ease-out both; }
+  .player-art-slide[data-direction='next'] { --cover-entry-x: 22px; }
+  .player-art-slide[data-direction='prev'] { --cover-entry-x: -22px; }
+}
+
+@keyframes player-cover-enter {
+  from { opacity: 0.45; transform: translateX(var(--cover-entry-x)); }
+}

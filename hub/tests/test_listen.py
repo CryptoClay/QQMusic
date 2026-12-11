@@ -435,6 +435,29 @@ async def test_seek_far_past_the_server_copy_goes_to_the_source(env, monkeypatch
     gate.set()
 
 
+async def test_far_seek_rejects_the_full_body_when_provider_ignores_range(env, monkeypatch):
+    from app import listen
+
+    c, hm, mock = env["client"], env["hm"], env["mock"]
+    monkeypatch.setattr(listen, "SEEK_WAIT_BYTES", 1000)
+    gate = asyncio.Event()
+
+    def cdn(req: httpx.Request) -> httpx.Response:
+        if req.headers["range"] == "bytes=0-":
+            return partway(req, 1000, gate=gate)
+        return httpx.Response(200, content=AUDIO, headers={"content-type": "audio/mpeg"})
+
+    mock.route(host="slow.test").mock(side_effect=cdn)
+    hm.cands = [cand("1", "https://slow.test/a.mp3")]
+    url = (await c.get("/api/listen", params={"ref": "dz:100"})).json()["stream_url"]
+    try:
+        r = await c.get(url, headers={"Range": "bytes=100000-100009"})
+        assert r.status_code == 502
+        assert "позицию" in r.json()["detail"]
+    finally:
+        gate.set()
+
+
 async def test_seek_near_a_stalled_copy_opens_exact_upstream_range(env, monkeypatch):
     from app import listen
 

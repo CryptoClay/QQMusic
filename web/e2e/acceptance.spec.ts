@@ -241,6 +241,50 @@ test('an invited account sees welcome choices and can skip setup', async ({page,
   expect((await (await page.request.get('/api/experience/home')).json()).welcome_done).toBe(true);
 });
 
+test('mobile artwork gestures, cover fallback and automatic lyrics work together', async ({page}, testInfo) => {
+  test.skip(testInfo.project.name !== 'webkit-mobile', 'touch player');
+  const failures: string[] = [];
+  await page.route('**/api/nd/cover/**', (route) => {
+    if (new URL(route.request().url()).searchParams.get('size') === '1000') {
+      failures.push(route.request().url());
+      return route.fulfill({status:404});
+    }
+    return route.continue();
+  });
+  const lyrics: string[] = [];
+  await page.route('**/api/music/lyrics/find?**', async (route) => {
+    const title = new URL(route.request().url()).searchParams.get('title') ?? '';
+    lyrics.push(title);
+    await route.fulfill({json:{found:true, synced_lyrics:'[00:00.00]Автоматический текст', plain_lyrics:'Автоматический текст'}});
+  });
+  await audioProbe(page);
+  await login(page);
+  await playlist(page);
+  await page.getByRole('button', {name:'Слушать', exact:true}).first().click();
+  await page.goto('/#/player');
+  const title = page.getByRole('region', {name:'Сейчас играет'}).getByRole('heading', {level:1});
+  const first = (await title.textContent())!;
+  const artwork = page.locator('[data-player-swipe]');
+  await expect.poll(() => artwork.locator('img').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+  expect(failures.length).toBeGreaterThan(0);
+  expect(lyrics).toEqual([]);
+  await page.getByRole('button', {name:'Текст песни', exact:true}).click();
+  await expect(page.getByRole('button', {name:'Автоматический текст'})).toBeVisible();
+  await page.getByRole('button', {name:'К плееру', exact:true}).click();
+  const swipe = async (dx: number, dy: number) => artwork.evaluate((node, [x, y]) => {
+    node.dispatchEvent(new PointerEvent('pointerdown', {bubbles:true, pointerId:1, isPrimary:true, pointerType:'touch', clientX:160, clientY:160}));
+    node.dispatchEvent(new PointerEvent('pointerup', {bubbles:true, pointerId:1, isPrimary:true, pointerType:'touch', clientX:160 + x, clientY:160 + y}));
+  }, [dx, dy]);
+  await artwork.evaluate((node) => { (node as HTMLElement).setPointerCapture = () => {}; });
+  await swipe(12, -105);
+  await expect(title).toHaveText(first);
+  await swipe(-100, 8);
+  await expect(title).not.toHaveText(first);
+  await expect.poll(() => new Set(lyrics).size).toBeGreaterThan(1);
+  await swipe(100, 8);
+  await expect(title).toHaveText(first);
+});
+
 test('iOS 18 uses an attached system audio element and keeps playing on visibility change', async ({page}, testInfo) => {
   test.skip(testInfo.project.name !== 'webkit-mobile', 'iOS audio path');
   await page.addInitScript(() => {

@@ -20,6 +20,18 @@ interface Lyrics {
   synced_lyrics: string;
   source: string;
 }
+interface FoundLyrics extends Partial<Lyrics> {
+  found: boolean;
+  instrumental?: boolean;
+}
+
+function lookupLyrics(artist: string, title: string, duration?: number, signal?: AbortSignal) {
+  return request<FoundLyrics>('GET', withQuery('/api/music/lyrics/find', {
+    artist: artist.trim(), title: title.trim(),
+    duration: duration && Number.isFinite(duration) ? Math.min(3600, Math.max(1, Math.round(duration))) : undefined,
+  }), { signal });
+}
+
 interface TrackData {
   ref: string;
   personal: Partial<Personal>;
@@ -47,6 +59,8 @@ export function MusicTrack({
   refId,
   artist,
   title,
+  autoArtist,
+  autoTitle,
   duration,
   position = 0,
   onSeek,
@@ -57,6 +71,8 @@ export function MusicTrack({
   refId: string;
   artist: string;
   title: string;
+  autoArtist?: string;
+  autoTitle?: string;
   duration?: number;
   position?: number;
   onSeek?: (time: number) => void;
@@ -72,6 +88,16 @@ export function MusicTrack({
       }),
     [refId, playedRef, resolvedKey],
   );
+  const searchArtist = autoArtist?.trim() || artist.trim();
+  const searchTitle = autoTitle?.trim() || title.trim();
+  const savedLyrics = res.data?.lyrics;
+  const shouldFind = !!(savedLyrics && !savedLyrics.plain && !savedLyrics.synced && searchArtist && searchTitle);
+  const automatic = useAsync((signal) => lookupLyrics(searchArtist, searchTitle, duration, signal),
+    [searchArtist, searchTitle, duration], shouldFind);
+  const fromSource = shouldFind && !automatic.loading && !automatic.error ? automatic.data : undefined;
+  const lyric = savedLyrics && (savedLyrics.plain || savedLyrics.synced) ? savedLyrics : {
+    plain: fromSource?.plain_lyrics ?? '', synced: fromSource?.synced_lyrics ?? '', source: fromSource?.source ?? '',
+  };
   const [edit, setEdit] = useState(false),
     [busy, setBusy] = useState(false),
     [own, setOwn] = useState<Personal>(empty),
@@ -86,17 +112,23 @@ export function MusicTrack({
   const [findMessage, setFindMessage] = useState('');
   const lyricBox = useRef<HTMLDivElement>(null),
     activeLine = useRef<HTMLButtonElement>(null);
-  const lines = useMemo(() => parseLrc(res.data?.lyrics.synced ?? ''), [res.data?.lyrics.synced]);
-  const active = lines.findLastIndex((line) => line.time <= position);
+  const manualScrollUntil = useRef(0);
+  const lines = useMemo(() => parseLrc(lyric.synced), [lyric.synced]);
+  let active = -1;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (lines[i].time <= position) { active = i; break; }
+  }
+  const holdScroll = () => { manualScrollUntil.current = performance.now() + 4500; };
   useEffect(() => {
     const box = lyricBox.current,
       line = activeLine.current;
-    if (box && line) {
+    if (box && line && performance.now() >= manualScrollUntil.current) {
       const text = line.getBoundingClientRect(),
         area = box.getBoundingClientRect();
-      if (text.top < area.top || text.bottom > area.bottom) box.scrollTop += text.top - area.top - area.height / 2;
+      const target = box.scrollTop + text.top - area.top - (area.height - text.height) * 0.46;
+      box.scrollTo({ top: Math.max(0, target), behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
     }
-  }, [active]);
+  }, [active, lines]);
   const begin = () => {
     const d = res.data;
     if (!d) return;
@@ -157,22 +189,7 @@ export function MusicTrack({
   const find = async () => {
     setBusy(true);
     setFindMessage('');
-    const found = await attempt(() =>
-      request<{
-        found: boolean;
-        instrumental?: boolean;
-        plain_lyrics?: string;
-        synced_lyrics?: string;
-        source?: string;
-      }>(
-        'GET',
-        withQuery('/api/music/lyrics/find', {
-          artist,
-          title,
-          duration: duration ? Math.min(3600, Math.round(duration)) : undefined,
-        }),
-      ),
-    );
+    const found = await attempt(() => lookupLyrics(searchArtist, searchTitle, duration));
     if (found?.found) {
       setOwn((value) => ({
         ...value,
@@ -212,7 +229,7 @@ export function MusicTrack({
               {labels[res.data.version.status] ?? labels.unknown}
             </p>
             {res.data.version.note && <p className="text-sm text-muted">{res.data.version.note}</p>}
-            <div ref={lyricBox} className={immersive ? 'max-h-[55dvh] space-y-5 overflow-y-auto' : 'max-h-80 space-y-3 overflow-y-auto'} aria-label="Текст песни">
+            <div ref={lyricBox} className={immersive ? 'max-h-[55dvh] space-y-5 overflow-y-auto' : 'max-h-80 space-y-3 overflow-y-auto'} aria-label="Текст песни" onTouchMove={holdScroll} onWheel={holdScroll}>
               {lines.length ? (
                 lines.map((line, i) => (
                   <button
@@ -220,7 +237,10 @@ export function MusicTrack({
                     type="button"
                     key={`${line.time}:${i}`}
                     disabled={!onSeek}
-                    onClick={() => onSeek?.(line.time)}
+                    onClick={() => {
+                      manualScrollUntil.current = 0;
+                      onSeek?.(line.time);
+                    }}
                     aria-current={i === active ? 'true' : undefined}
                     className={`block w-full text-left ${immersive ? 'text-xl font-semibold leading-relaxed' : 'leading-7'} ${i === active ? 'font-semibold text-accent' : 'text-muted'}`}
                   >
@@ -229,22 +249,25 @@ export function MusicTrack({
                 ))
               ) : (
                 <p className={immersive ? 'whitespace-pre-wrap text-xl font-semibold leading-relaxed text-white/75' : 'whitespace-pre-wrap leading-7 text-muted'}>
-                  {res.data.lyrics.plain || 'Текст пока не добавлен.'}
+                  {lyric.plain || (shouldFind && automatic.loading ? 'Ищем текст…' :
+                    fromSource?.instrumental ? 'Инструментальная запись' :
+                    shouldFind && automatic.error ? 'Не удалось загрузить текст.' : 'Текст не найден.') }
                 </p>
               )}
             </div>
-            {res.data.lyrics.source &&
-              (res.data.lyrics.source.startsWith('https://') ? (
+            {shouldFind && automatic.error && <Button small onClick={() => automatic.reload()}>Повторить поиск текста</Button>}
+            {lyric.source &&
+              (lyric.source.startsWith('https://') ? (
                 <a
                   className="text-xs text-muted underline"
-                  href={res.data.lyrics.source}
+                  href={lyric.source}
                   target="_blank"
                   rel="noreferrer"
                 >
                   Источник текста
                 </a>
               ) : (
-                <p className="text-xs text-muted">{res.data.lyrics.source}</p>
+                <p className="text-xs text-muted">{lyric.source}</p>
               ))}
             {(res.data.personal.note || res.data.personal.tags?.length) && (
               <div className="rounded-xl bg-raised p-3">
