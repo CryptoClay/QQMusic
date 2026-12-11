@@ -376,6 +376,39 @@ async def test_sign_in_by_code(env):
     assert env["state"]["fetches"] == [("tok", None)]
 
 
+async def test_resume_recovers_missing_device_job_without_polling_too_early(env):
+    from app.db import session_scope
+    from app.models import Job
+
+    c, mock = env["client"], env["mock"]
+    mock.post("https://oauth.yandex.ru/device/code").respond(200, json={
+        "device_code": "private-code", "user_code": "abcd1234", "interval": 5, "expires_in": 300,
+    })
+    token = mock.post("https://oauth.yandex.ru/token").respond(400, json={"error": "slow_down"})
+    imp = (await c.post("/api/imports", json={"method": "device"})).json()
+    path = f"/api/imports/{imp['id']}"
+    await run_imports()
+    async with session_scope() as s:
+        job = await s.scalar(select(Job).where(Job.kind == "import_auth"))
+        assert job.status == "queued" and job.priority >= 0
+        assert (job.run_after - job.updated_at).total_seconds() >= 9
+        old_run_after = job.run_after
+        job.priority = -10
+    first = await c.post(path + "/resume")
+    assert first.status_code == 200 and first.json()["status"] == "auth", first.text
+    async with session_scope() as s:
+        job = await s.scalar(select(Job).where(Job.kind == "import_auth"))
+        assert job.run_after == old_run_after and job.priority >= 0
+        job.status = "failed"
+    for _ in range(2):
+        response = await c.post(path + "/resume")
+        assert response.status_code == 200 and "private-code" not in response.text
+    assert len([job for job in await jobs("import_auth") if job.status == "queued"]) == 1
+    token.respond(200, json={"access_token": "tok"})
+    await run_imports()
+    assert (await c.get(path)).json()["status"] == "preview"
+
+
 async def test_profile_link(env):
     c = env["client"]
     r = await c.post("/api/imports", json={"method": "profile", "url": "https://music.yandex.ru/album/1"})

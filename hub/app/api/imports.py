@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.schemas import ImportIn, ImportItemsOut, ImportOut, ImportPickOut, ImportStartIn
@@ -12,7 +12,7 @@ from app.db import get_session
 from app.imports import apply, core
 from app.imports.sources.base import SourceError
 from app.jobs.queue import PRIORITY_IMPORT, PermanentError, enqueue, notify
-from app.models import DownloadItem, Import, ImportCollection, ImportItem, Track, User
+from app.models import DownloadItem, Import, ImportCollection, ImportItem, Job, Track, User, utcnow
 
 router = APIRouter(prefix="/api/imports", tags=["imports"])
 
@@ -48,6 +48,42 @@ async def create(body: ImportIn, user: User = Depends(current_user),
 async def get(import_id: int, user: User = Depends(current_user),
               s: AsyncSession = Depends(get_session, scope="function")):
     return await core.import_out(s, await _own(s, user, import_id))
+
+
+@router.post("/{import_id}/resume", response_model=ImportOut)
+async def resume_import(import_id: int, user: User = Depends(current_user),
+                        s: AsyncSession = Depends(get_session, scope="function")):
+    # Serialize recovery with the worker before inspecting the import and active jobs.
+    await s.execute(update(Import).where(Import.id == import_id, Import.user_id == user.id)
+                    .values(updated_at=Import.updated_at))
+    imp = await _own(s, user, import_id)
+    if imp.status == "auth":
+        auth = imp.auth_json or {}
+        if not auth.get("device_code") or utcnow().isoformat() >= auth.get("expires_at", ""):
+            imp.status, imp.auth_json = "failed", {}
+            imp.error = "Код входа устарел — получите новый"
+        else:
+            await _resume_job(s, imp.id, "import_auth", delay_s=max(1, int(auth.get("interval") or 5)))
+    elif imp.status == "fetching":
+        await _resume_job(s, imp.id, "import_fetch")
+    await s.flush()
+    out = await core.import_out(s, imp)
+    await s.commit()
+    notify()
+    return out
+
+
+async def _resume_job(s: AsyncSession, import_id: int, kind: str, *, delay_s: int = 0):
+    active = list(await s.scalars(select(Job).where(
+        Job.kind == kind, Job.status.in_(("queued", "running")),
+        func.json_extract(Job.payload_json, "$.import_id") == import_id,
+    )))
+    if not active:
+        await enqueue(s, kind, {"import_id": import_id}, delay_s=delay_s)
+    for job in active:
+        if job.status == "queued":
+            # Respect run_after: a manual recheck must not poll earlier than OAuth allows.
+            job.priority = max(job.priority, 0)
 
 
 @router.get("/{import_id}/items", response_model=ImportItemsOut)

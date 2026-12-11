@@ -344,6 +344,7 @@ export interface SearchHistoryOut {
 }
 
 export interface SearchOut {
+  search_query?: string | null;
   library: LibTrackOut[];
   artists: CatalogArtist[];
   albums: AlbumOut[];

@@ -1,4 +1,5 @@
 import { reorderQueue } from './playerActions';
+import { beginPlaybackDiagnostic, playbackDiagnostic } from './playbackDiagnostics';
 import { recoveryDelay, playbackError } from './playbackRecovery';
 import { prioritizeWaveTracks, uniqueWaveTracks, type WaveReadiness } from './waveQueue';
 import { clientStorage, tabStorage } from './storage';
@@ -353,6 +354,7 @@ function el(): HTMLAudioElement {
   };
   a.addEventListener('loadedmetadata', () => {
     if (audio !== a) return;
+    playbackDiagnostic('Метаданные аудио');
     if (pendingSeek > 0) {
       a.currentTime = Number.isFinite(a.duration) ? Math.min(pendingSeek, Math.max(0, a.duration - 0.1)) : pendingSeek;
       pendingSeek = 0;
@@ -380,6 +382,7 @@ function el(): HTMLAudioElement {
   a.addEventListener('playing', () => {
     if (audio !== a || !state.track || !a.getAttribute('src') || a.paused) return;
     cancelRecovery();
+    playbackDiagnostic('Первый звук');
     waveHasPlayed = true;
     consecutiveWaveSkips = 0;
     lastAudioProgress = Date.now();
@@ -526,6 +529,7 @@ function skipUnavailableWaveTrack(): boolean {
   return true;
 }
 function stopFailedStream(a: HTMLAudioElement, message: string) {
+  playbackDiagnostic('Ошибка');
   cancelRecovery();
   resolving?.abort();
   resolving = null;
@@ -540,6 +544,7 @@ function reopenStream(a: HTMLAudioElement) {
   if (audio !== a || !state.track) return;
   pendingSeek = Math.max(0, state.position);
   recoveredFrom = pendingSeek;
+  playbackDiagnostic('Повтор загрузки');
   if (!waveHasPlayed) {
     if (startupBegan === undefined) beginStartup();
     startupBufferedEnd = 0;
@@ -666,6 +671,7 @@ function start(queue: readonly ListenTrack[], index: number, position = 0, autop
   const ctl = new AbortController();
   resolving = ctl;
   pendingSeek = position;
+  beginPlaybackDiagnostic(track.nd_song_id || track.ref.startsWith('nd:') ? 'library' : 'unknown');
   set({ track, queue, index, context: listContext, phase: autoplay ? 'resolving' : 'paused', info: null, error: null, position, duration: track.duration_s ?? 0 });
   a.src = listenStreamUrl(track.ref);
   if (autoplay) {
@@ -680,6 +686,7 @@ function start(queue: readonly ListenTrack[], index: number, position = 0, autop
   api.listen(track.ref, ctl.signal).then(
     (info) => {
       if (resolving !== ctl) return;
+      playbackDiagnostic('Источник выбран', info.kind === 'library' ? 'library' : 'external');
       set({ info, duration: info.kind === 'preview' ? (info.duration_s ?? 30) : state.duration });
       reportStart();
     },
@@ -1100,8 +1107,24 @@ export function addToQueue(tracks: readonly ListenTrack[]) {
 /** Takes a track that is not the current one out of the queue. */
 export function removeFromQueue(index: number) {
   if (index === state.index || index < 0 || index >= state.queue.length) return;
-  set({ queue: state.queue.filter((_, i) => i !== index), index: index < state.index ? state.index - 1 : state.index });
+  const { queue, context } = state;
+  const launchId = listLaunch.id;
+  const removed = queue[index];
+  const before = queue[index - 1];
+  const after = queue[index + 1];
+  set({ queue: queue.filter((_, i) => i !== index), index: index < state.index ? state.index - 1 : state.index });
   prefetchNext();
+  return () => {
+    if (!state.track || state.context !== context || listLaunch.id !== launchId ||
+      state.queue.includes(removed) || (onWave() && state.queue.some(t => t.ref === removed.ref))) return false;
+    const nextIndex = after ? state.queue.indexOf(after) : -1;
+    const prevIndex = before ? state.queue.indexOf(before) : -1;
+    const insertAt = nextIndex >= 0 ? nextIndex : prevIndex >= 0 ? prevIndex + 1 : Math.min(index, state.queue.length);
+    set({ queue: [...state.queue.slice(0, insertAt), removed, ...state.queue.slice(insertAt)],
+      index: insertAt <= state.index ? state.index + 1 : state.index });
+    prefetchNext();
+    return true;
+  };
 }
 
 /** Moves a track of the queue to another place (the current one too). */

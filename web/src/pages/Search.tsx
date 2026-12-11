@@ -10,7 +10,7 @@ import { WaveCard } from '../components/Wave';
 import { Button, Empty, ErrorState, IconButton, Notice, SectionTitle, Segmented, SkeletonRows, Spinner, cx } from '../components/ui';
 import { startDownload } from '../lib/actions';
 import { useHubEvent } from '../lib/events';
-import { fmtDuration } from '../lib/format';
+import { fmtDuration, trackEdition } from '../lib/format';
 import { useAsync, useDebounced, useRememberScrollX, type AsyncState } from '../lib/hooks';
 import { extendQueue, listen, markQueued, useListen } from '../lib/listen';
 import { canPlay, canPlayAll, playList } from '../lib/player';
@@ -297,16 +297,23 @@ function CatalogResults({ q }: { q: string }) {
   const fresh = res.data?.q === q ? res.data.out : peekCache<SearchOut>(withQuery('/api/search', { q }));
   // while a new search loads, the results of the previous one stay on screen
   const [dataQ, data] = fresh ? [q, fresh] : res.data ? [res.data.q, res.data.out] : [q, undefined];
-  const more = useMoreTracks(dataQ, data);
+  const [ownedOnly, setOwnedOnly] = useState(false);
+  const more = useMoreTracks(data?.search_query || dataQ, ownedOnly ? undefined : data);
   const artistsRow = useRememberScrollX(`search:${q}:artists`);
   const albumsRow = useRememberScrollX(`search:${q}:albums`);
   if (res.loading && !data) return <SkeletonRows n={8} />;
   if (res.error) return <ErrorState text={res.error} onRetry={() => res.reload()} />;
   if (!data) return null;
-  const empty = !data.library.length && !data.artists.length && !data.albums.length && !data.tracks.length;
+  const empty = !data.library.length && (ownedOnly || (!data.artists.length && !data.albums.length && !data.tracks.length));
+  const local = ownedOnly ? data.library : data.library.slice(0, 5);
   return (
     <div className="pb-4">
-      {data.errors.length > 0 && (
+      <label className="mx-4 flex min-h-11 flex-wrap items-center gap-2 text-sm">
+        <input type="checkbox" checked={ownedOnly} className="accent-accent" onChange={(e) => setOwnedOnly(e.target.checked)} />
+        Есть в библиотеке
+      </label>
+      {!ownedOnly && data.search_query && data.search_query !== dataQ && <p className="px-4 pb-2 text-sm text-muted">Ищем «{data.search_query}»</p>}
+      {!ownedOnly && data.errors.length > 0 && (
         <div className="px-4 pt-2">
           <SourceProblem detail={data.errors.join('\n')} onRetry={() => { invalidateCache('/api/search'); res.reload(); }} />
         </div>
@@ -316,13 +323,13 @@ function CatalogResults({ q }: { q: string }) {
       {data.library.length > 0 && (
         <section aria-label="В библиотеке">
           <SectionTitle>В библиотеке</SectionTitle>
-          {data.library.slice(0, 5).map((t, _, shown) => (
+          {local.map((t, _, shown) => (
             <LibraryTrackRow key={t.id} t={t} onPlay={t.nd_song_id ? () => playLibrary(shown, t) : undefined} />
           ))}
         </section>
       )}
 
-      {data.artists.length > 0 && (
+      {!ownedOnly && data.artists.length > 0 && (
         <section aria-label="Исполнители">
           <SectionTitle>Исполнители</SectionTitle>
           <div ref={artistsRow} className="no-scrollbar flex gap-3 overflow-x-auto px-4 pb-1">
@@ -333,7 +340,7 @@ function CatalogResults({ q }: { q: string }) {
         </section>
       )}
 
-      {data.albums.length > 0 && (
+      {!ownedOnly && data.albums.length > 0 && (
         <section aria-label="Альбомы">
           <SectionTitle>Альбомы</SectionTitle>
           <div ref={albumsRow} className="no-scrollbar flex gap-4 overflow-x-auto px-4 pb-1">
@@ -352,7 +359,7 @@ function CatalogResults({ q }: { q: string }) {
           {more.tracks.map((t, i) => (
             <div key={t.ref}>
               {i === more.trigger && <div ref={more.sentinel} aria-hidden />}
-              <TrackRow track={t} showAlbum queue={more.tracks} />
+              <TrackRow track={t} showAlbum edition={trackEdition(t.title)} queue={more.tracks} />
             </div>
           ))}
           {more.loading && (
@@ -405,6 +412,7 @@ function LocalResults({ q }: { q: string }) {
 }
 
 function LibraryTrackRow({ t, onPlay }: { t: LibTrackOut; onPlay?: () => void }) {
+  const edition = trackEdition(t.title);
   const inner = (
     <>
       <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-md bg-accent/10 text-accent">
@@ -413,6 +421,7 @@ function LibraryTrackRow({ t, onPlay }: { t: LibTrackOut; onPlay?: () => void })
       <div className="min-w-0 flex-1">
         <div className="truncate text-[15px]">{t.title}</div>
         <div className="truncate text-[13px] text-muted">{[t.artist, t.album].filter(Boolean).join(' · ')}</div>
+        {edition && <span className="block text-xs text-dim">{edition}</span>}
       </div>
       <span className="shrink-0 text-xs tabular-nums text-dim">{fmtDuration(t.duration_s)}</span>
     </>

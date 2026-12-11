@@ -67,6 +67,7 @@ async function playerRecovery(online = true, status = 206) {
     let audio = {src:'', currentTime:42, pause(){}, removeAttribute(){this.src='';}, load(){}};
     let resolving = null, pendingSeek = 0, played = null, errors = 0, plays = 0, notices = 0;
     function toast() { notices++; }
+    function playbackDiagnostic() {}
     function hasNext(s) { return s.index+1 < s.queue.length; }
     function start(queue,index) { cancelRecovery(); set({index,track:queue[index],phase:'resolving'}); armWaveStart(audio); }
     function set(patch) { state = {...state, ...patch}; }

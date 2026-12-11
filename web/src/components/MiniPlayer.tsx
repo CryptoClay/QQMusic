@@ -227,8 +227,12 @@ export function MiniPlayer() {
                 </span>
                 {menu}
               </div>
-              <div className="px-3 pb-1">
-                <SeekBar compact />
+              <div className="flex items-center gap-1 pb-1 pl-3 pr-1">
+                <div className="min-w-0 flex-1"><SeekBar compact /></div>
+                <div className="flex shrink-0 items-center">
+                  <IconButton icon="lyrics" label="Текст песни" size={18} onClick={() => setPanel('lyrics')} />
+                  <IconButton icon="queue" label="Очередь воспроизведения" size={19} onClick={() => setPanel('queue')} />
+                </div>
               </div>
             </>
           )}

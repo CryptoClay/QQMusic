@@ -323,6 +323,7 @@ class ArtistPageOut(BaseModel):
 
 
 class SearchOut(BaseModel):
+    search_query: str | None = None
     library: list[LibTrackOut] = []
     artists: list[CatalogArtist] = []
     albums: list[AlbumOut] = []

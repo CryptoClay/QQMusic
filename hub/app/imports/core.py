@@ -197,7 +197,7 @@ async def create(s: AsyncSession, user_id: int, *, source: str, method: str, tok
                          "verification_url": code.get("verification_url") or "https://ya.ru/device",
                          "interval": int(code.get("interval") or 5), "expires_at": expires.isoformat()}
         await enqueue(s, "import_auth", {"import_id": imp.id}, delay_s=imp.auth_json["interval"],
-                      priority=PRIORITY_IMPORT)
+                      priority=0)
         return imp
     if method == "token":
         if not (token or "").strip():
@@ -221,13 +221,21 @@ async def handle_auth(job: Job) -> None:
         if imp is None or imp.status != "auth":
             return
         auth = dict(imp.auth_json or {})
+    if utcnow().isoformat() >= auth["expires_at"]:
+        await set_status(import_id, "failed", error="Код входа устарел — получите новый", auth_json={})
+        return
     try:
         token = await yandex.device_poll(decrypt(auth["device_code"]))
     except AuthPending as e:
-        if utcnow().isoformat() > auth["expires_at"]:
-            await set_status(import_id, "failed", error="Код входа устарел — получите новый", auth_json={})
-            return
-        raise RetryLater(auth.get("interval") or 5, str(e)) from e
+        delay = max(1, int(auth.get("interval") or 5))
+        if str(e) == "slow_down":
+            delay += 5
+            async with session_scope() as s:
+                imp = await s.get(Import, import_id)
+                if imp is None or imp.status != "auth":
+                    return
+                imp.auth_json = {**auth, "interval": delay}
+        raise RetryLater(delay, "Ожидаем подтверждение Яндекса") from e
     except SourceError as e:
         await set_status(import_id, "failed", error=str(e), auth_json={})
         return
@@ -238,8 +246,21 @@ async def handle_auth(job: Job) -> None:
         imp.token_enc = encrypt(token)
         imp.auth_json = {}
         imp.status = "fetching"
-        await enqueue(s, "import_fetch", {"import_id": imp.id}, priority=PRIORITY_IMPORT)
+        await enqueue(s, "import_fetch", {"import_id": imp.id}, priority=0)
     notify()
+    publish(imp)
+
+
+@on_final_failure("import_auth")
+async def _auth_failed(job: Job, exc: Exception) -> None:
+    import_id = int(job.payload_json["import_id"])
+    async with session_scope() as s:
+        imp = await s.get(Import, import_id)
+        if imp is None or imp.status != "auth":
+            return
+        imp.status = "failed"
+        imp.auth_json = {}
+        imp.error = "Не удалось проверить вход в Яндекс. Начните перенос заново."
     publish(imp)
 
 
@@ -308,7 +329,7 @@ async def handle_fetch(job: Job) -> None:
         return
     async with session_scope() as s:
         imp = await s.get(Import, import_id)
-        if imp is None:
+        if imp is None or imp.status not in ("fetching", "running", "done"):
             return
         fresh = await store_snapshot(s, imp, snap)
         imp.error = None

@@ -100,6 +100,7 @@ export function TrackRow({
   onPlay,
   queue,
   menuExtra,
+  edition,
 }: {
   track: TrackOut & { nd_album_id?: string | null; nd_artist_id?: string | null };
   number?: number;
@@ -112,6 +113,7 @@ export function TrackRow({
   queue?: readonly TrackOut[];
   /** More actions of the row's ⋯ menu (a playlist's «Убрать из плейлиста»). */
   menuExtra?: MenuExtra[];
+  edition?: string;
 }) {
   const [busy, setBusy] = useState(false);
   const dl = useListen((s) => s.downloads.get(track.ref));
@@ -161,6 +163,7 @@ export function TrackRow({
           {track.explicit && <ExplicitBadge />}
           <span className="truncate">{sub}</span>
         </div>
+        {edition && <span className="block text-xs text-dim">{edition}</span>}
       </div>
       <span className="shrink-0 text-xs tabular-nums text-dim">{fmtDuration(track.duration_s)}</span>
     </>

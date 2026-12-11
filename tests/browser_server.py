@@ -80,6 +80,19 @@ async def acceptance_fixtures(request, call_next):
             and request.query_params.get("retry") is None):
         await asyncio.sleep(18)
         return JSONResponse({"detail": "Источник не ответил"}, status_code=503)
+    if fixture == "listener-tools":
+        path = request.url.path
+        if request.method == "GET" and path == "/api/downloads":
+            return JSONResponse([
+                {"id": i, "batch_id": 1, "title": title, "artist": "Группа", "status": status,
+                 "progress": 1 if status == "done" else 0, "warnings": [], "error": "timeout" if status == "failed" else None,
+                 "nd_song_id": "nd1" if status == "done" else None,
+                 "created_at": "2026-11-01T10:00:00Z", "updated_at": "2026-11-01T10:05:00Z"}
+                for i, title, status in ((1, "Готовая загрузка", "done"), (2, "Первая ошибка", "failed"), (3, "Вторая ошибка", "failed"))
+            ])
+        if request.method == "POST" and path == "/api/downloads/retry-batch":
+            body = await request.json()
+            return JSONResponse({"queued": len(body["ids"]), "skipped": 0})
     if request.method == "GET" and fixture == "mobile-player":
         path = request.url.path
         if path.startswith("/api/nd/cover/") and request.query_params.get("size") == "1000":

@@ -8,7 +8,7 @@ import { useDesktop } from '../lib/desktop';
 import { useHubConnected, useHubEvent } from '../lib/events';
 import { DOWNLOAD_ACTIVE, fmtDeadline, fmtWhen, providerLabel, warningText } from '../lib/format';
 import { useAsync, useInterval } from '../lib/hooks';
-import { canPlay, playList } from '../lib/player';
+import { canPlayDownload, playDownload } from '../lib/downloadPlayback';
 import { Link } from '../lib/router';
 import { attempt, toast } from '../lib/ui';
 
@@ -35,6 +35,7 @@ export function DownloadsPage() {
   const [busyId, setBusyId] = useState<number | null>(null);
   const [reason, setReason] = useState('all');
   const [retrying, setRetrying] = useState(false);
+  const [selected, setSelected] = useState<number[]>([]);
 
   // Live updates: upsert the item; unknown items (new batches) are prepended.
   useHubEvent('download', (d) => {
@@ -88,7 +89,21 @@ export function DownloadsPage() {
   };
 
   const desktop = useDesktop();
-  const repeatProblems = async () => {setRetrying(true);const ids=shown.filter((x)=>['failed','needs_review'].includes(x.status)).slice(0,100).map((x)=>x.id); const result=await attempt(()=>request<{queued:number}>('POST','/api/downloads/retry-batch',{json:{ids}})); if(result){toast(`Повторно поставлено в очередь: ${result.queued}`,'success');res.reload();}setRetrying(false);};
+  const problemIds = shown.filter(x => x.status === 'failed' || x.status === 'needs_review').map(x => x.id);
+  const retryIds = selected.filter(id => problemIds.includes(id)).slice(0, 100);
+  const repeatProblems = async () => {
+    if (!retryIds.length) return;
+    setRetrying(true);
+    try {
+      const result = await attempt(() => request<{ queued: number; skipped: number }>('POST', '/api/downloads/retry-batch', {json:{ids: retryIds}}));
+      if (result) {
+        toast(result.queued ? `Вернулось в очередь: ${result.queued}` : 'Выбранные загрузки уже обработаны', 'success');
+        setSelected([]);
+        res.reload();
+        control.reload(true);
+      }
+    } finally { setRetrying(false); }
+  };
   const priority = async (id:number, value:number) => {const result=await attempt(()=>request('POST',`/api/downloads/items/${id}/priority`,{json:{priority:value}}));if(result){control.reload(true);toast('Приоритет сохранён','success');}};
 
   return (
@@ -139,7 +154,7 @@ export function DownloadsPage() {
         />
       </div>
 
-      <div className="flex flex-wrap items-center gap-2 px-4 pb-4"><select className="input w-auto max-w-full text-sm" aria-label="Причина ошибки" value={reason} onChange={(e)=>setReason(e.target.value)}><option value="all">Все причины</option><option value="session">Вход и cookies</option><option value="access">Отказ в доступе</option><option value="network">Сеть и таймауты</option><option value="other">Другие ошибки</option></select><Button small busy={retrying} disabled={!shown.some((x)=>['failed','needs_review'].includes(x.status))} onClick={()=>void repeatProblems()}>Повторить проблемы · до 100</Button></div>
+      <div className="flex flex-wrap items-center gap-2 px-4 pb-4"><select className="input w-auto max-w-full text-sm" aria-label="Причина ошибки" value={reason} onChange={(e)=>setReason(e.target.value)}><option value="all">Все причины</option><option value="session">Вход и cookies</option><option value="access">Отказ в доступе</option><option value="network">Сеть и таймауты</option><option value="other">Другие ошибки</option></select>{problemIds.length > 0 && <Button small disabled={retrying} onClick={() => setSelected(retryIds.length ? [] : problemIds.slice(0, 100))}>{retryIds.length ? 'Снять выбор' : 'Выбрать ошибки'}</Button>}<Button small busy={retrying} disabled={!retryIds.length} onClick={() => void repeatProblems()}>Повторить выбранные{retryIds.length ? ` · ${retryIds.length}` : ''}</Button></div>
       {res.loading ? (
         <SkeletonRows />
       ) : res.error ? (
@@ -164,7 +179,9 @@ export function DownloadsPage() {
               onPriority={(value) => void priority(item.id,value)}
               job={control.data?.items[String(item.id)]}
               paused={!!control.data?.paused}
-              onPlay={canPlay() && item.status === 'done' && item.nd_song_id ? () => playList(shown.filter((x) => x.status === 'done'), (x) => x.nd_song_id, item) : undefined}
+              selected={retryIds.includes(item.id)}
+              onSelect={(checked) => setSelected(ids => checked ? [...ids, item.id].slice(0, 100) : ids.filter(id => id !== item.id))}
+              onPlay={canPlayDownload(item) ? () => playDownload(item, shown) : undefined}
             />
           ))}
         </ul>
@@ -180,6 +197,8 @@ function DownloadRow({
   onCancel,
   onPlay,
   onPriority,
+  selected,
+  onSelect,
   job,
   paused,
 }: {
@@ -190,6 +209,8 @@ function DownloadRow({
   /** Done and scanned by Navidrome: plays it (and the finished ones around it) in the app's player. */
   onPlay?: () => void;
   onPriority: (priority:number) => void;
+  selected: boolean;
+  onSelect: (checked: boolean) => void;
   job?: QueueJob;
   paused: boolean;
 }) {
@@ -198,7 +219,11 @@ function DownloadRow({
   const warnings = (item.warnings ?? []).map(warningText);
   const cover = item.chosen?.cover_url;
   return (
-    <li className="flex items-start gap-3 py-3 pl-4 pr-1">
+    <li className="flex items-start gap-2 py-3 pl-3 pr-1">
+      {problem && <label className="grid h-11 w-8 shrink-0 place-items-center">
+        <input type="checkbox" aria-label={`Выбрать загрузку «${item.title}»`} className="accent-accent" checked={selected}
+          onChange={(e) => onSelect(e.target.checked)} />
+      </label>}
       <Link to={`/downloads/${item.id}`} className="flex min-w-0 flex-1 gap-3" aria-label={`Подробности: ${item.artist} — ${item.title}`}>
         <div className="relative shrink-0">
           <Cover src={cover} size={48} alt="" />
@@ -208,7 +233,9 @@ function DownloadRow({
           <div className="truncate text-[13px] text-muted">{[item.artist, item.album].filter(Boolean).join(' · ')}</div>
           <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-dim">
             <StatusChip status={item.status} progress={item.progress} />
-            {active && job?.job_status === 'queued' && paused && <span className="text-warn">На паузе</span>}
+            {active && job?.job_status === 'queued' && paused && <span className="text-warn">Ожидает снятия паузы</span>}
+            {active && job?.job_status === 'queued' && !paused && !job.retry_at && <span>Ожидает свободного места в очереди</span>}
+            {item.status === 'importing' && <span>Ждём обновления библиотеки</span>}
             {active && job?.job_status === 'queued' && job.retry_at && <span>Повтор {job.attempts}/{job.max_attempts} · {fmtDeadline(job.retry_at)}</span>}
             {item.liked && item.status !== 'done' && <span className="text-accent">♥ после загрузки</span>}
             {item.provider && <span>{providerLabel(item.provider)}</span>}

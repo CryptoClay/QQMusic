@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
+from difflib import SequenceMatcher
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
@@ -77,6 +79,31 @@ async def clear_search_history(user: User = Depends(current_user),
     return {"ok": True}
 
 
+_EN_KEYS = "qwertyuiop[]asdfghjkl;'zxcvbnm,.`"
+_RU_KEYS = "йцукенгшщзхъфывапролджэячсмитьбюё"
+_LAYOUTS = (str.maketrans(_EN_KEYS, _RU_KEYS), str.maketrans(_RU_KEYS, _EN_KEYS))
+
+
+def layout_query(q: str) -> str | None:
+    text = q.casefold()
+    latin, cyrillic = bool(re.search("[a-z]", text)), has_cyrillic(text)
+    if latin == cyrillic:
+        return None
+    return text.translate(_LAYOUTS[0 if latin else 1])
+
+
+def search_terms(text: str) -> list[str]:
+    return re.findall(r"[^\W_]+", text.casefold().replace("ё", "е"))
+
+
+def close_terms(words: list[str], hay: str) -> bool:
+    tokens = search_terms(hay)
+    return bool(words) and all(word in hay or (len(word) >= 4 and any(
+        abs(len(word) - len(token)) <= 1 and SequenceMatcher(None, word, token).ratio() >= .75
+        for token in tokens
+    )) for word in words)
+
+
 async def search_library(s: AsyncSession, q: str, limit: int = 20) -> list[Track]:
     like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
     rows = (
@@ -94,15 +121,21 @@ async def search_library(s: AsyncSession, q: str, limit: int = 20) -> list[Track
     nq = q.casefold() if literal else normalize_title(q).text
     if not nq:
         return []
-    out = []
-    for t in (await s.execute(select(Track))).scalars():
+    out, close = [], []
+    fixed = search_terms(layout_query(q) or "")
+    words = search_terms(q)
+    for t in (await s.execute(select(Track).order_by(Track.artist, Track.title, Track.id))).scalars():
         text = f"{t.artist} {t.title} {t.album or ''}"
         hay = text.casefold() if literal else normalize_title(text).text
         if all(w in hay for w in nq.split()):
             out.append(t)
             if len(out) >= limit:
                 break
-    return out
+        elif not literal and (
+            (fixed and all(word in hay for word in fixed)) or close_terms(words, hay)
+        ) and len(close) < limit:
+            close.append(t)
+    return out or close
 
 
 @router.get("/library")
@@ -115,13 +148,17 @@ async def local_search(response: Response, q: str = Query("", max_length=512),
 
     response.headers.update({"Cache-Control": "private, no-store", "Vary": "Cookie"})
     words = q.casefold().split()
-    found, seen = [], set()
+    literal = any(char in q for char in ("%", "_", "\\"))
+    fixed = search_terms(layout_query(q) or "") if not literal else []
+    fuzzy_words = search_terms(q) if not literal else []
+    found, close, seen = [], [], set()
     # Filter and page in a worker: Unicode matching and filesystem probes must not block the event loop.
     rows = list(await s.scalars(select(Track).order_by(Track.artist, Track.title, Track.id)))
     def matching():
         for track in rows:
             haystack = f"{track.artist} {track.title} {track.album or ''}".casefold()
-            if not all(word in haystack for word in words):
+            exact = all(word in haystack for word in words)
+            if not exact and not (fixed and all(word in haystack for word in fixed)) and not close_terms(fuzzy_words, haystack):
                 continue
             codec = (track.codec or "").lower()
             lossless = codec in ("flac", "alac", "wav", "aiff", "ape") or codec.startswith("pcm_")
@@ -139,14 +176,15 @@ async def local_search(response: Response, q: str = Query("", max_length=512),
             if key in seen:
                 continue
             seen.add(key)
-            found.append({**track_out(track).model_dump(), "available": exists})
+            (found if exact else close).append({**track_out(track).model_dump(), "available": exists})
+        found.extend(close)
         return {"tracks": found[offset:offset + limit], "total": len(found),
                 "next_offset": offset + limit if offset + limit < len(found) else None}
     return await asyncio.to_thread(matching)
 
 
 @router.get("", response_model=SearchOut)
-async def search(q: str = Query(min_length=1), user: User = Depends(current_user),
+async def search(q: str = Query(min_length=1, max_length=512), user: User = Depends(current_user),
                  s: AsyncSession = Depends(get_session, scope="function")):
     q = q.strip()
     out = SearchOut(library=[track_out(t) for t in await search_library(s, q)])
@@ -158,6 +196,15 @@ async def search(q: str = Query(min_length=1), user: User = Depends(current_user
                 svc.deezer.search_track_page(q, 0, TRACK_PAGE),
             )
             res.tracks = tracks
+            fixed = layout_query(q)
+            if fixed and not (res.artists or res.albums or tracks):
+                fixed_res, (fixed_tracks, fixed_next) = await asyncio.gather(
+                    svc.deezer.search(fixed, kinds=("artist", "album"), limit=ROW_LIMIT),
+                    svc.deezer.search_track_page(fixed, 0, TRACK_PAGE),
+                )
+                if fixed_res.artists or fixed_res.albums or fixed_tracks:
+                    res, out.tracks_next, out.search_query = fixed_res, fixed_next, fixed
+                    res.tracks = fixed_tracks
         except Exception as e:
             log.warning("deezer search failed: %r", e)
             out.errors.append("Каталог Deezer недоступен")

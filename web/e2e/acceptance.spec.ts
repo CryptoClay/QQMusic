@@ -303,6 +303,47 @@ test('a silent source exposes controls and playback recovers without switching s
   expect(errors).toEqual([]);
 });
 
+test('mobile queue supports undo, batch playlist additions and playback diagnostics', async ({page}, testInfo) => {
+  test.skip(testInfo.project.name !== 'webkit-mobile', 'mobile listener tools');
+  await audioProbe(page);
+  await login(page);
+  await playlist(page);
+  await page.getByRole('button',{name:'Слушать',exact:true}).first().click();
+  await expect.poll(async () => (await audioState(page))?.time ?? 0).toBeGreaterThan(.5);
+  await page.getByRole('button',{name:'Очередь воспроизведения',exact:true}).click();
+  const queue = page.getByRole('region',{name:'Очередь',exact:true});
+  await expect(queue.getByText('Далее: 89', {exact:true})).toBeVisible();
+  await queue.getByRole('button',{name:'Убрать из очереди',exact:true}).first().click();
+  await expect(queue.getByText('Далее: 88', {exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Отменить',exact:true}).click();
+  await expect(queue.getByText('Далее: 89', {exact:true})).toBeVisible();
+  await queue.getByRole('button',{name:'Выбрать треки',exact:true}).click();
+  await queue.getByRole('checkbox',{name:'Выбрать «Останься до утра»',exact:true}).first().check();
+  await queue.getByRole('checkbox',{name:'Выбрать «Тише города»',exact:true}).first().check();
+  await queue.getByRole('button',{name:'В плейлист · 2',exact:true}).click();
+  const added = page.waitForRequest(req => req.method() === 'POST' && req.url().includes('/api/playlists/1/add'));
+  await page.getByRole('button',{name:/Ночной маршрут 1 90/}).first().click();
+  expect((await added).postDataJSON()).toEqual({song_ids:['nd2','nd3']});
+  await page.goto('/#/player');
+  await page.getByRole('button',{name:/Ещё: «Северный свет»/}).click();
+  await expect(page.getByRole('button',{name:'Скопировать диагностику',exact:true})).toBeVisible();
+  await expect(page.getByRole('link',{name:'Понравившиеся',exact:true})).toBeVisible();
+});
+
+test('browser downloads play ready items and retry only selected failures', async ({page}, testInfo) => {
+  test.skip(testInfo.project.name !== 'chromium', 'browser download actions');
+  await page.setExtraHTTPHeaders({'x-qqmusic-fixture':'listener-tools'});
+  await audioProbe(page);
+  await login(page);
+  await page.goto('/#/downloads');
+  await page.getByRole('checkbox',{name:'Выбрать загрузку «Вторая ошибка»'}).check();
+  const retry = page.waitForRequest(req => req.method() === 'POST' && req.url().endsWith('/api/downloads/retry-batch'));
+  await page.getByRole('button',{name:'Повторить выбранные · 1',exact:true}).click();
+  expect((await retry).postDataJSON()).toEqual({ids:[3]});
+  await page.getByRole('button',{name:'Слушать «Готовая загрузка»',exact:true}).click();
+  await expect.poll(async () => (await audioState(page))?.time ?? 0).toBeGreaterThan(.5);
+});
+
 test('iOS 18 uses an attached system audio element and keeps playing on visibility change', async ({page}, testInfo) => {
   test.skip(testInfo.project.name !== 'webkit-mobile', 'iOS audio path');
   await page.addInitScript(() => {

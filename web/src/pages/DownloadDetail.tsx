@@ -8,7 +8,7 @@ import { Button, ErrorState, Field, Loading, Notice, PageHeader, ProgressBar, Se
 import { useHubEvent } from '../lib/events';
 import { DOWNLOAD_ACTIVE, fmtWhen, providerLabel, warningText } from '../lib/format';
 import { useAsync } from '../lib/hooks';
-import { canPlay, playSongs } from '../lib/player';
+import { canPlayDownload, playDownload } from '../lib/downloadPlayback';
 import { Link } from '../lib/router';
 import { attempt } from '../lib/ui';
 
@@ -98,8 +98,8 @@ export function DownloadDetailPage({ id }: { id: number }) {
                 </Button>
               )
             )}
-            {item.status === 'done' && item.nd_song_id && canPlay() && (
-              <Button small variant="primary" icon="play" onClick={() => playSongs([item.nd_song_id as string])}>
+            {canPlayDownload(item) && (
+              <Button small variant="primary" icon="play" onClick={() => playDownload(item, [item])}>
                 Слушать
               </Button>
             )}

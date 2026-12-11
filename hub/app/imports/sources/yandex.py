@@ -52,12 +52,20 @@ async def device_start(device_id: str) -> dict[str, Any]:
 async def device_poll(device_code: str) -> str:
     """The token once the user has confirmed the code; AuthPending until then."""
     try:
-        async with make_client(http2=False) as c:
+        async with make_client(http2=False, timeout=8) as c:
             r = await c.post(f"{OAUTH}/token", data={"grant_type": "device_code", "code": device_code,
                                                      "client_id": CLIENT_ID, "client_secret": CLIENT_SECRET})
+        if r.status_code == 429:
+            raise AuthPending("slow_down")
+        if r.status_code >= 500:
+            raise AuthPending("temporary")
         body = r.json()
+    except AuthPending:
+        raise
     except Exception as e:
-        raise AuthPending(f"yandex token poll failed: {e!r}") from e  # network trouble: ask again later
+        raise AuthPending("temporary") from e
+    if not isinstance(body, dict):
+        raise AuthPending("temporary")  # network trouble: ask again later
     if token := body.get("access_token"):
         return token
     err = body.get("error")

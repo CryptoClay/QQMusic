@@ -134,9 +134,31 @@ export function ImportsPage() {
 
 export function ImportPage({ id }: { id: number }) {
   const res = useAsync((s) => api.importGet(id, s), [id]);
+  const { setData, reload } = res;
+  const [checking, setChecking] = useState(false);
+  const check = async () => {
+    setChecking(true);
+    try {
+      const updated = await attempt(() => api.importResume(id));
+      if (updated) setData(updated);
+      reload(true);
+    } finally { setChecking(false); }
+  };
   useHubEvent('import', (d) => d.id === id && res.reload(true));
   useHubEvent('reconnect', () => res.reload(true));
   const imp = res.data;
+  const waitingForYandex = imp?.status === 'auth' || imp?.status === 'fetching';
+  useEffect(() => {
+    if (!waitingForYandex) return;
+    const controller = new AbortController();
+    const wake = () => {
+      if (document.visibilityState !== 'visible') return;
+      void api.importResume(id, controller.signal).then(() => reload(true), () => {});
+    };
+    wake();
+    document.addEventListener('visibilitychange', wake);
+    return () => { controller.abort(); document.removeEventListener('visibilitychange', wake); };
+  }, [id, waitingForYandex, reload]);
   // SSE carries status changes; counters (matching, downloads) are refreshed now and then
   useInterval(() => res.reload(true), imp && ACTIVE.includes(imp.status) ? (imp.status === 'running' ? 10_000 : 4_000) : null);
 
@@ -148,9 +170,12 @@ export function ImportPage({ id }: { id: number }) {
       ) : res.error || !imp ? (
         <ErrorState text={res.error ?? 'Не найдено'} onRetry={() => res.reload()} />
       ) : imp.status === 'auth' ? (
-        <AuthStep imp={imp} />
+        <AuthStep imp={imp} checking={checking} onCheck={() => void check()} />
       ) : imp.status === 'fetching' ? (
-        <Loading text="Читаем коллекцию из Яндекс Музыки…" />
+        <div className="space-y-3 px-4">
+          <Loading text="Читаем коллекцию из Яндекс Музыки…" />
+          <Button block busy={checking} onClick={() => void check()}>Проверить статус</Button>
+        </div>
       ) : imp.status === 'preview' ? (
         <Preview imp={imp} onStarted={(r) => res.setData(r)} />
       ) : imp.status === 'failed' && !imp.started_at ? (
@@ -167,12 +192,12 @@ export function ImportPage({ id }: { id: number }) {
   );
 }
 
-function AuthStep({ imp }: { imp: ImportOut }) {
+function AuthStep({ imp, checking, onCheck }: { imp: ImportOut; checking: boolean; onCheck: () => void }) {
   const auth = imp.auth;
   const [left, setLeft] = useState(0);
   useEffect(() => {
     if (!auth) return;
-    const tick = () => setLeft(Math.max(0, Math.round((Date.parse(auth.expires_at + (auth.expires_at.endsWith('Z') ? '' : 'Z')) - Date.now()) / 1000)));
+    const tick = () => setLeft(Math.max(0, Math.round(((/(?:Z|[+-]\d{2}:\d{2})$/.test(auth.expires_at) ? Date.parse(auth.expires_at) : Date.parse(auth.expires_at + 'Z')) - Date.now()) / 1000)));
     tick();
     const t = window.setInterval(tick, 1000);
     return () => window.clearInterval(t);
@@ -203,8 +228,9 @@ function AuthStep({ imp }: { imp: ImportOut }) {
       </div>
       <div className="flex items-center justify-center gap-2 text-sm text-muted">
         <Spinner size={16} />
-        {left > 0 ? `Ждём подтверждения · код действует ${fmtDuration(left)}` : 'Код устарел — начните заново'}
+        {left > 0 ? `Ждём подтверждения · код действует ${fmtDuration(left)}` : 'Проверяем срок действия кода…'}
       </div>
+      <Button variant="primary" block busy={checking} onClick={onCheck}>Я подтвердил вход</Button>
     </div>
   );
 }

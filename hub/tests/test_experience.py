@@ -100,6 +100,9 @@ async def test_local_search_quality_availability_unicode_and_literal_wildcards(c
     assert r.status_code == 200, r.text
     assert r.json()["total"] == 1 and r.json()["tracks"][0]["available"]
     assert (await c.get("/api/search/library", params={"q": "%_"})).json()["total"] == 1
+    for query in ("rbyj", "група крови"):
+        r = await c.get("/api/search/library", params={"q": query})
+        assert r.status_code == 200 and [t["title"] for t in r.json()["tracks"]] == ["Группа крови"]
     assert (await c.get("/api/search/library", params={"available": True})).json()["total"] == 2
     assert (await c.get("/api/search/library", params={"limit": 1})).json()["next_offset"] == 1
     assert (await c.get("/api/search/library", params={"quality": "bad"})).status_code == 422

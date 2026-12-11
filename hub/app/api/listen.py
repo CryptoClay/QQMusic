@@ -57,6 +57,15 @@ class WaveReadinessIn(BaseModel):
     refs: list[str] = Field(max_length=4)
 
 
+@router.post("/queue-status")
+async def queue_status(body: WaveReadinessIn, user: User = Depends(current_user)):
+    from app.preparation import status
+
+    if any(not ref or len(ref) > 500 for ref in body.refs):
+        raise HTTPException(422, "Недопустимая ссылка на трек")
+    return JSONResponse({ref: status(ref)["stage"] for ref in body.refs}, headers={"Cache-Control": "no-store"})
+
+
 @router.post("/wave-ready")
 async def wave_ready(body: WaveReadinessIn, user: User = Depends(current_user)):
     from app.preparation import check_wave_stream, wave_readiness

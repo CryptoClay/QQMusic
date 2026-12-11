@@ -160,6 +160,18 @@ export function percent(progress: number): number {
 
 export const DOWNLOAD_ACTIVE = ['queued', 'searching', 'downloading', 'tagging', 'importing'];
 
+export function trackEdition(title: string): string | undefined {
+  const version = title.match(/(?:\(|\[|\s[-–—]\s)([^()[\]]+?)[)\]]?$/)?.[1] ?? '';
+  if (/remix|ремикс/i.test(version)) return 'Ремикс';
+  if (/\blive\b|концерт/i.test(version)) return 'Концертная';
+  if (/acoustic|акуст/i.test(version)) return 'Акустическая';
+  if (/remaster|ремастер/i.test(version)) return 'Ремастер';
+  if (/\bdemo\b|демо/i.test(version)) return 'Демо';
+  if (/\bclean\b|цензур/i.test(version)) return 'Редакция';
+  if (/original|оригинал/i.test(version)) return 'Оригинальная';
+  return undefined;
+}
+
 export function downloadStatusLabel(status: string, progress = 0): string {
   switch (status) {
     case 'queued':

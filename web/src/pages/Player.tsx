@@ -12,6 +12,9 @@ import { Button, Cover, Empty, IconButton, cx } from '../components/ui';
 import { useMusicSettings, type RadioMode } from '../lib/music';
 import { useDesktop } from '../lib/desktop';
 import { downloadRef, hasNext, next, playListening, previousTrack, restartLoadingTrack, seek, stopListening, useListen } from '../lib/listen';
+import { playbackDiagnosticText } from '../lib/playbackDiagnostics';
+import { copyText } from '../lib/share';
+import { toast } from '../lib/ui';
 import { coverSwipeTrack } from '../lib/playbackRecovery';
 import { providerLabel } from '../lib/format';
 import { Link, enc, goBack, useRoute } from '../lib/router';
@@ -119,6 +122,9 @@ export function PlayerPage() {
             { icon: 'timer', label: 'Таймер сна', onClick: () => openPlayerTool('sleep') },
             { icon: 'devices', label: 'Устройства и управление', onClick: () => openPlayerTool('devices') },
             { icon: 'keyboard', label: 'Горячие клавиши', onClick: () => openPlayerTool('shortcuts') },
+            { icon: 'paste', label: 'Скопировать диагностику', onClick: () => {
+              void copyText(playbackDiagnosticText()).then(ok => toast(ok ? 'Диагностика скопирована' : 'Не удалось скопировать диагностику', ok ? 'success' : 'error'));
+            } },
             {
               icon: 'x',
               label: 'Закрыть плеер',
@@ -229,8 +235,11 @@ export function PlayerPage() {
               {canSkip && <Button small onClick={next}>Следующий</Button>}
             </div>}
             <div className="mt-2 flex flex-wrap justify-center gap-1 lg:hidden">
-              <Button small variant="ghost" icon="queue" onClick={() => openPanel('queue')}>Очередь</Button>
-              <Button small variant="ghost" icon="lyrics" onClick={() => openPanel('lyrics')}>Текст песни</Button>
+              <Link to="/liked" className="inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 text-xs font-semibold text-muted">
+                <Icon name="heart" size={16} /> Понравившиеся
+              </Link>
+              <Button small variant="ghost" icon="queue" className="!min-h-11" onClick={() => openPanel('queue')}>Очередь</Button>
+              <Button small variant="ghost" icon="lyrics" className="!min-h-11" onClick={() => openPanel('lyrics')}>Текст песни</Button>
             </div>
             <div className="mt-3 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-t border-white/[.07] pt-3">
               <div className="flex items-center gap-1">
