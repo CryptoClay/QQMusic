@@ -199,7 +199,12 @@ test('iOS 18 uses an attached system audio element and keeps playing on visibili
     Object.defineProperty(navigator, 'audioSession', {configurable:true, value:audioSession});
     const play = HTMLMediaElement.prototype.play;
     HTMLMediaElement.prototype.play = function() {
-      (window as any).__systemAudioAtPlay = {type:audioSession.type, connected:this.isConnected};
+      (window as any).__systemAudioAtPlay = {
+        type:audioSession.type, connected:this.isConnected,
+        title:navigator.mediaSession.metadata?.title, artist:navigator.mediaSession.metadata?.artist,
+      };
+      // Simulate Safari making the native media card active after the playback request.
+      navigator.mediaSession.metadata = null;
       return play.call(this);
     };
   });
@@ -208,7 +213,11 @@ test('iOS 18 uses an attached system audio element and keeps playing on visibili
   await playlist(page);
   await page.getByRole('button',{name:'Слушать', exact:true}).first().click();
   await expect.poll(async () => (await audioState(page))?.time ?? 0).toBeGreaterThan(0.5);
-  expect(await page.evaluate(() => (window as any).__systemAudioAtPlay)).toEqual({type:'playback', connected:true});
+  expect(await page.evaluate(() => (window as any).__systemAudioAtPlay)).toEqual({
+    type:'playback', connected:true, title:'Северный свет', artist:'Далёкие берега',
+  });
+  await expect.poll(() => page.evaluate(() => navigator.mediaSession.metadata?.title)).toBe('Северный свет');
+  await expect(page).toHaveTitle('Северный свет — Далёкие берега');
   await page.evaluate(() => {
     Object.defineProperty(document, 'visibilityState', {configurable:true, value:'hidden'});
     document.dispatchEvent(new Event('visibilitychange'));
@@ -217,5 +226,8 @@ test('iOS 18 uses an attached system audio element and keeps playing on visibili
   await expect.poll(async () => (await audioState(page))?.time ?? 0).toBeGreaterThan(position + 0.3);
   const report: string[] = await page.evaluate(() => JSON.parse(sessionStorage.getItem('qqmusic-ios-audio-report') ?? '[]'));
   expect(report.some(entry => entry.includes('visibilitychange hidden active') && entry.includes('session=playback'))).toBeTruthy();
+  await page.getByRole('button', {name:'Следующий трек', exact:true}).click();
+  await expect.poll(() => page.evaluate(() => navigator.mediaSession.metadata?.title)).toBe('Останься до утра');
+  await expect(page).toHaveTitle('Останься до утра — Далёкие берега');
   expect(errors).toEqual([]);
 });

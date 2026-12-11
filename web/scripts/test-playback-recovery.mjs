@@ -167,10 +167,13 @@ test('one unsupported lock-screen action does not disable other controls', async
       handlers.set(action, fn);
     } } },
     MediaMetadata: class { constructor(data) { Object.assign(this, data); } },
+    usesNativeAudio: () => false,
+    URL,
+    location: { href: 'https://qqmusic.test/' },
     state: { position: 42, duration: 120, repeat: 'off' },
     seek: position => seeks.push(position), resume() {}, pause() {}, next() {}, prev() {}, hasNext: () => true,
   });
-  const fn = source.slice(source.indexOf('function mediaSession(track:'), source.indexOf('/** Explicitly continue'));
+  const fn = source.slice(source.indexOf('let titleBeforePlayback:'), source.indexOf('/** Explicitly continue'));
   vm.runInContext(stripTypeScriptTypes(fn + '\nmediaSession({title:"Song",artist:"Band"});'), context);
   assert.ok(handlers.has('nexttrack'));
   assert.ok(handlers.has('previoustrack'));

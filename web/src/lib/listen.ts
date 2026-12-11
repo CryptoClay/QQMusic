@@ -283,7 +283,9 @@ window.addEventListener('pagehide', () => {
   releaseTabLock = null;
 });
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'hidden') persistListening(true);
+  if (document.visibilityState !== 'hidden') return;
+  if (audio && !audio.paused && state.track && usesNativeAudio()) publishNowPlaying(state.track);
+  persistListening(true);
 });
 window.addEventListener('pageshow', (event) => {
   if (!event.persisted) return;
@@ -371,6 +373,7 @@ function el(): HTMLAudioElement {
       fadeLevel(a, 1, seconds);
       fadeTimer = window.setTimeout(finishFade, seconds * 1000 + 50);
     }
+    if (state.track && usesNativeAudio()) publishNowPlaying(state.track);
     set({ phase: 'playing', error: null });
     refreshInfo();
     reportStart();
@@ -426,6 +429,7 @@ export function playListening(){resume();}
 function play(a: HTMLAudioElement) {
   if (playbackGate && !playbackGate()) return;
   claimBackgroundAudio(a);
+  if (state.track) mediaSession(state.track);
   resumeEffects();
   // NotAllowedError (no user gesture): wait for the play button; AbortError: a newer track or a pause won.
   const source = a.src;
@@ -601,8 +605,10 @@ function start(queue: readonly ListenTrack[], index: number, auto = false, posit
   if (autoplay) {
     armWaveStart(a);
     play(a);
-  } else a.load();
-  mediaSession(track);
+  } else {
+    mediaSession(track);
+    a.load();
+  }
   prefetchNext();
   api.listen(track.ref, ctl.signal).then(
     (info) => {
@@ -1166,6 +1172,10 @@ export function stopListening() {
   smartHooks?.end();
   set({ track: null, queue: [], index: 0, info: null, error: null, phase: 'paused', position: 0, duration: 0, smart: false });
   if ('mediaSession' in navigator) navigator.mediaSession.metadata = null;
+  if (titleBeforePlayback !== undefined) {
+    document.title = titleBeforePlayback;
+    titleBeforePlayback = undefined;
+  }
 }
 
 /** Queues one catalog track (the Hub downloads the file that was listened to, if any). */
@@ -1204,15 +1214,35 @@ hubEvents.on('download', (d) => {
   set({ downloads: next });
 });
 
+let titleBeforePlayback: string | undefined;
+
+function publishNowPlaying(track: ListenTrack) {
+  // Some Safari versions show the document title while the system media card is being activated.
+  if (usesNativeAudio()) {
+    titleBeforePlayback ??= document.title;
+    document.title = [track.title, track.artist].filter(Boolean).join(' — ') || titleBeforePlayback;
+  }
+  if (!('mediaSession' in navigator) || typeof MediaMetadata === 'undefined') return;
+
+  const artwork: MediaImage[] = [];
+  for (const src of new Set([track.cover_url, track.cover_small_url])) {
+    if (!src) continue;
+    try {
+      const url = new URL(src, location.href);
+      if (url.protocol === 'https:' || url.protocol === 'http:') artwork.push({ src: url.href });
+    } catch { /* an invalid cover must not block title and artist */ }
+  }
+  artwork.push({ src: new URL('/icons/icon-512.png', location.href).href, sizes: '512x512', type: 'image/png' });
+  try {
+    navigator.mediaSession.metadata = new MediaMetadata({ title: track.title, artist: track.artist, album: track.album, artwork });
+  } catch { /* a Media Session implementation can reject metadata; playback still works */ }
+}
+
 /** Lock screen / headset controls in a phone browser (the app's WebView ignores them). */
 function mediaSession(track: ListenTrack) {
-  if (!('mediaSession' in navigator) || typeof MediaMetadata === 'undefined') return;
+  publishNowPlaying(track);
+  if (!('mediaSession' in navigator)) return;
   const ms = navigator.mediaSession;
-  ms.metadata = new MediaMetadata({
-    title: track.title,
-    artist: track.artist,
-    artwork: track.cover_url ? [{ src: track.cover_url, sizes: '500x500' }] : [],
-  });
   const action = (name: MediaSessionAction, handler: MediaSessionActionHandler | null) => {
     try { ms.setActionHandler(name, handler); } catch { /* Unsupported actions must not disable other controls. */ }
   };
