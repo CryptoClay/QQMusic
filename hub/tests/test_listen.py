@@ -1037,3 +1037,20 @@ async def test_listen_needs_login(env):
         assert (await anon.get("/api/listen", params={"ref": "dz:100"})).status_code == 401
         assert (await anon.get("/api/listen/stream", params={"ref": "dz:100"})).status_code == 401
         assert (await anon.get("/api/listen/preview", params={"ref": "dz:100"})).status_code == 401
+
+
+async def test_temporary_source_error_is_distinct_from_no_full_recording(env, monkeypatch):
+    client, primary, backup = env["client"], env["hm"], env["fm"]
+
+    async def timeout(*args, **kwargs):
+        raise TimeoutError("fixture timeout")
+
+    monkeypatch.setattr(primary, "search", timeout)
+    r = await client.get("/api/listen", params={"ref": "dz:100", "full": 1})
+    assert r.status_code == 503
+    assert r.headers["x-qqmusic-listen-error"] == "sources_unavailable"
+    assert "fixture timeout" not in r.text
+    backup.cands = [cand("1", "https://cdn.test/good.mp3", provider=backup.name)]
+    r = await client.get("/api/listen/stream", params={"ref": "dz:100", "full": 1}, headers={"Range": "bytes=0-31"})
+    assert r.status_code == 206, r.text
+    assert r.content == AUDIO[:32]

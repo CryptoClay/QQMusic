@@ -554,7 +554,13 @@ async def test_upload_moderation_holds_files_until_approval(care):
     own, = (await user.get("/api/uploads/submissions")).json()
     assert (own["status"], own["note"]) == ("rejected", "Проверьте название")
     assert (await admin.get("/api/uploads/submissions")).json() == []
-    sent = await user.post("/api/uploads/commit", data=form)
+    draft_url = f"/api/uploads/submissions/{own['id']}/draft"
+    assert (await admin.get(draft_url)).status_code == 404
+    draft = (await user.get(draft_url)).json()
+    assert draft["uploads"][0]["id"] == uid
+    assert draft["payload"]["tracks"][0]["title"] == "Queued Song"
+    draft["payload"]["tracks"][0]["title"] = "Corrected Song"
+    sent = await user.post("/api/uploads/commit", data={"payload": json.dumps(draft["payload"])})
     assert sent.status_code == 200, sent.text
     path = f"/api/uploads/moderation/{sent.json()['submission_id']}"
     published = await admin.post(path, json={"decision": "publish"})

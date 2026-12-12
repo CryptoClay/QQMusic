@@ -215,6 +215,15 @@ async def test_download_import_scan_playlist_dedupe(env):
     r = await c.get("/api/catalog/album/dz:10")
     assert r.json()["owned_status"] == "full"
 
+    # A stale library row cannot prevent a user from replacing a missing recording.
+    files[0].unlink()
+    r = await c.post("/api/downloads", json={"items": [{"artist": "Кино", "title": "Группа крови"}]})
+    assert r.status_code == 200 and r.json()["already_owned"] == 0, r.text
+    await drain_jobs()
+    assert env["fake"].fetched == 2
+    assert files[0].is_file()
+    assert read_tags(files[0])["homemusic_track_id"] == tags["homemusic_track_id"]
+
 
 async def test_download_recovers_recording_from_title_search_with_small_padding(env):
     from app.services import svc

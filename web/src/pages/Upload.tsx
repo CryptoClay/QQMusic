@@ -46,7 +46,7 @@ interface UploadReview {
   year?: number | null;
   genre?: string | null;
   release_type?: ReleaseType | null;
-  tracks: { id: number; artist: string; title: string; track_no: number; disc_no: number; duplicate: boolean; filename?: string; duration_s?: number }[];
+  tracks: { id: number; artist: string; title: string; track_no: number; disc_no: number; duplicate: boolean; duplicate_of?: { artist: string; title: string; album_id: number | null; duration_s?: number; track_no: number | null } | null; filename?: string; duration_s?: number }[];
   suggestion?: { id: number; title: string; album_artist: string } | null;
 }
 
@@ -85,6 +85,7 @@ export function UploadPage() {
   const [transfers, setTransfers] = useState<Transfer[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
   const coverRef = useRef<HTMLInputElement>(null);
+  const fileSection = useRef<HTMLDivElement>(null);
 
   const [mode, setMode] = useState<'new' | 'existing'>('new');
   const [albumTitle, setAlbumTitle] = useState('');
@@ -100,6 +101,7 @@ export function UploadPage() {
   const [playlist, setPlaylist] = useState<{ id: string; name: string } | null>(null);
   const [plPicker, setPlPicker] = useState(false);
   const [plBusy, setPlBusy] = useState(false);
+  const [openingDraft, setOpeningDraft] = useState<number>();
   const [committing, setCommitting] = useState(false);
   const [linking, setLinking] = useState<number>();
   const [review, setReview] = useState<{ payload: UploadCommitIn; summary: UploadReview }>();
@@ -249,6 +251,45 @@ export function UploadPage() {
     navigate(`/library/album/${res.album_id}`, { replace: true });
   };
 
+  const openDraft = async (id: number) => {
+    setOpeningDraft(id);
+    const draft = await attempt(async () => {
+      const result = await request<{ payload: UploadCommitIn; uploads: UploadOut[] }>(
+        'GET', '/api/uploads/submissions/' + id + '/draft',
+      );
+      const albumId = result.payload.album.album_id;
+      const album = result.payload.album.mode === 'existing' && albumId ? await api.libAlbum(albumId) : null;
+      return { ...result, album };
+    });
+    setOpeningDraft(undefined);
+    if (!draft) return;
+    addUploads(draft.uploads);
+    setRows(previous => {
+      const next = Object.fromEntries(Object.entries(previous).map(([key, row]) => [key, { ...row, include: false }]));
+      for (const track of draft.payload.tracks) {
+        next[track.upload_id] = {
+          include: true, title: track.title, artist: track.artist,
+          trackNo: String(track.track_no ?? ''), discNo: String(track.disc_no ?? ''),
+          catalog: track.catalog_ref ? { ref: track.catalog_ref, label: track.artist + ' — ' + track.title } : undefined,
+        };
+      }
+      return next;
+    });
+    const album = draft.payload.album;
+    setPrefilled(true);
+    setMode(album.mode);
+    setExisting(draft.album);
+    setAlbumTitle(album.title ?? '');
+    setAlbumArtist(album.album_artist ?? '');
+    setYear(String(album.year ?? ''));
+    setGenre(album.genre ?? '');
+    setType(album.release_type ?? 'album');
+    setCoverTouched(false);
+    setCover({ kind: 'none' });
+    setPlaylist(draft.payload.playlist_id ? { id: draft.payload.playlist_id, name: 'Плейлист заявки' } : null);
+    fileSection.current?.scrollIntoView({ block: 'start' });
+  };
+
   const coversAvailable = uploads.filter((u) => u.tags.has_cover);
 
   return (
@@ -263,8 +304,13 @@ export function UploadPage() {
             : row.title}</p>
           <p className="text-sm text-muted">{submissionLabels[row.status]} · {fmtWhen(row.created_at)}</p>
           {row.note && <p className="text-sm">{row.note}</p>}
+          {row.status === 'rejected' && <Button small busy={openingDraft === row.id}
+            disabled={openingDraft !== undefined && openingDraft !== row.id} onClick={() => void openDraft(row.id)}>
+            Исправить и отправить снова
+          </Button>}
         </li>)}</ul>
       </section> : null}
+      <div ref={fileSection} />
       {review && <Sheet open onClose={() => { if (!committing) setReview(undefined); }} title="Проверка импорта"
         footer={<Button variant="primary" block busy={committing} onClick={commit}>{me.is_admin ? 'Импортировать ' + tracksWord(review.summary.tracks.length) : 'Отправить на проверку'}</Button>}>
         <div className="space-y-3">
@@ -291,7 +337,7 @@ export function UploadPage() {
             {review.summary.tracks.map(track => <li key={track.id} className="py-2">
               <p>{track.track_no}. {track.artist} — {track.title}</p>
               <p className="text-xs text-muted">Диск {track.disc_no}{review.payload.tracks.find(row => row.upload_id === track.id)?.catalog_ref && ' · Привязка к каталогу'}</p>
-              {track.duplicate && <p className="text-sm text-warn">Возможный дубль</p>}
+              <UploadDuplicate track={track} />
             </li>)}
           </ul>
         </div>
@@ -543,6 +589,18 @@ function CoverOption({ selected, label, onClick, children }: { selected: boolean
 }
 
 
+function UploadDuplicate({ track }: { track: UploadReview['tracks'][number] }) {
+  if (!track.duplicate) return null;
+  const match = track.duplicate_of;
+  return <p className="text-sm text-warn">
+    Возможный дубль{match && <>
+      {' · '}{match.artist} — {match.title}{match.duration_s ? ' · ' + fmtDuration(match.duration_s) : ''}
+      {match.album_id ? <> · <Link className="underline" to={'/library/album/' + match.album_id}>Открыть альбом</Link></> :
+        match.track_no ? ' · трек ' + match.track_no + ' в этой заявке' : ''}
+    </>}
+  </p>;
+}
+
 export function UploadModerationPage() {
   const { me } = useSession();
   const [status, setStatus] = useState<SubmissionStatus>('pending');
@@ -584,7 +642,8 @@ export function UploadModerationPage() {
               <p className="text-sm">{[detail.data.album_artist, detail.data.album, detail.data.year, detail.data.genre].filter(Boolean).join(' · ')}</p>
               <ul className="space-y-2">{detail.data.tracks.map(track => <li key={track.id} className="rounded-lg bg-surface p-3">
                 <p>{track.track_no}. {track.artist} — {track.title}</p>
-                <p className="break-all text-sm text-muted">{track.filename} · {fmtDuration(track.duration_s)}{track.duplicate ? ' · Возможный дубликат' : ''}</p>
+                <p className="break-all text-sm text-muted">{track.filename} · {fmtDuration(track.duration_s)}</p>
+                <UploadDuplicate track={track} />
                 {status === 'pending' && <audio className="mt-2 w-full" controls preload="none" src={endpoint + '/audio/' + track.id} />}
               </li>)}</ul>
               {status === 'pending' && <>

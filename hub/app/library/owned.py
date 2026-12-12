@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.schemas import AlbumOut, TrackOut
 from app.catalog.models import CatalogAlbum, CatalogTrack, split_ref
+from app.config import get_settings
 from app.matching.normalize import fingerprint, normalize_artist, normalize_title
 from app.models import Album, DownloadItem, Track
 
@@ -46,26 +47,26 @@ async def find_existing(
     duration_s: int | None = None,
     isrc: str | None = None,
     deezer_track_id: str | None = None,
+    available_only: bool = False,
 ) -> Track | None:
     """The library track of this song; of several versions (a file picked next to an older one) the newest."""
-    newest = Track.id.desc()
+    stmt = select(Track).order_by(Track.id.desc())
+    root = get_settings().library_dir if available_only else None
+
+    def available(track):
+        return root is None or (root / track.path).is_file()
+
+    exact = []
     if isrc:
-        t = (await s.execute(
-            select(Track).where(Track.isrc == isrc.upper()).order_by(newest).limit(1))).scalar_one_or_none()
-        if t:
-            return t
+        exact.append(Track.isrc == isrc.upper())
     if deezer_track_id:
-        t = (
-            await s.execute(
-                select(Track).where(Track.deezer_track_id == str(deezer_track_id)).order_by(newest).limit(1))
-        ).scalar_one_or_none()
-        if t:
-            return t
-    fp = fingerprint(artist, title)
-    for t in (await s.execute(select(Track).where(Track.fingerprint == fp).order_by(newest))).scalars():
-        if _duration_ok(t.duration_s, duration_s):
-            return t
-    return None
+        exact.append(Track.deezer_track_id == str(deezer_track_id))
+    for criterion in exact:
+        rows = await s.scalars(stmt.where(criterion).limit(1 if root is None else None))
+        if existing := next((track for track in rows if available(track)), None):
+            return existing
+    rows = await s.scalars(stmt.where(Track.fingerprint == fingerprint(artist, title)))
+    return next((track for track in rows if _duration_ok(track.duration_s, duration_s) and available(track)), None)
 
 
 def _dz_id(ref: str | None) -> str | None:

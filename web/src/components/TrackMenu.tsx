@@ -126,11 +126,11 @@ function TrackMenu({ track, extra, inPlayer, onClose }: { track: MenuTrack; extr
     try {
       // Guest playback uses the existing revocable library share. Catalog links open the normal player.
       if (localRef) {
-        const shared = await withRequestTimeout(5000, signal => request<{ url: string }>('POST', '/api/community/shares', {
+        const shared = await withRequestTimeout(5000, signal => request<{ url: string; preview_url?: string | null }>('POST', '/api/community/shares', {
           json: { kind: 'track', id: localRef },
           signal,
         }));
-        url = shared.url;
+        url = shared.preview_url ?? shared.url;
       }
     } catch {
       // The exact track link is still usable if a guest snapshot cannot be made.

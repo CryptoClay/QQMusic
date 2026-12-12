@@ -49,7 +49,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
   if (req.method !== 'GET') return;
-  if (url.pathname.startsWith('/api/') || url.pathname === '/healthz' || url.pathname.startsWith('/app/')) return;
+  if (url.pathname.startsWith('/api/') || url.pathname === '/healthz' || url.pathname.startsWith('/app/') || url.pathname.startsWith('/s/')) return;
 
   if (url.pathname.startsWith('/assets/')) {
     event.respondWith(cacheFirst(req, ASSETS));

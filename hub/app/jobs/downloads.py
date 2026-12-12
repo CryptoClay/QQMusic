@@ -296,7 +296,7 @@ async def handle_download_item(job: Job) -> None:
         async with session_scope() as s:
             existing = await find_existing(
                 s, artist=q.artist, title=q.title, duration_s=q.duration_s, isrc=q.isrc,
-                deezer_track_id=meta.get("deezer_track_id"),
+                deezer_track_id=meta.get("deezer_track_id"), available_only=True,
             )
             existing_id = existing.id if existing else None
             linked = bool(existing and existing.nd_song_id)
@@ -329,6 +329,8 @@ async def handle_download_item(job: Job) -> None:
     # An explicit Russian track takes only copies known to be uncensored first (from the sources, then re-uploads
     # by small channels); a possibly censored copy is the last resort.
     stage = staging_dir_for("dl", item_id)
+    from app.jobs.retry_policy import TransientDownloadError, transient
+
     errors: list[str] = []
     all_cands: list[Candidate] = []
     last_reason = ""
@@ -351,7 +353,11 @@ async def handle_download_item(job: Job) -> None:
                 if ok:
                     return
             for p in providers:
-                cands, err = await search_provider(p, pq, item_id)
+                try:
+                    async with asyncio.timeout(18):
+                        cands, err = await search_provider(p, pq, item_id, limit=24 if p.name in {"hitmoz", "hitmos_fm"} else 15)
+                except TimeoutError:
+                    cands, err = [], f"{p.name}: таймаут поиска"
                 if err:
                     errors.append(err)
                     continue
@@ -368,7 +374,7 @@ async def handle_download_item(job: Job) -> None:
                 ok, reason = await try_candidates(item_id, user_id, q, meta, tries, stage, force)
                 if ok:
                     return
-                last_reason = reason or last_reason
+                last_reason = merge_candidate_failure(last_reason, reason)
             if guard:
                 if reups := await search_reuploads(pq, item_id, searched=providers):
                     shown = all_cands[:MAX_SHOWN - min(MAX_SHOWN_REUPLOADS, len(reups))] + reups[:MAX_SHOWN_REUPLOADS]
@@ -378,19 +384,20 @@ async def handle_download_item(job: Job) -> None:
                                                       stage, force)
                     if ok:
                         return
-                    last_reason = reason or last_reason
+                    last_reason = merge_candidate_failure(last_reason, reason)
                 if held:
                     ok, reason = await try_candidates(item_id, user_id, q, meta, held, stage, force,
                                                       warning=MAYBE_CENSORED)
                     if ok:
                         return
-                    last_reason = reason or last_reason
+                    last_reason = merge_candidate_failure(last_reason, reason)
     finally:
         cleanup_dir(stage)
 
-    from app.jobs.retry_policy import TransientDownloadError, transient
     if last_reason and transient(last_reason):
         raise TransientDownloadError(last_reason)
+    if not chosen and any(transient(error) for error in errors):
+        raise TransientDownloadError("Часть источников временно недоступна. Поиск будет повторён")
     if chosen:
         await update_item(item_id, status="needs_review", error=f"Файл не подошёл ({last_reason})")
     elif not all_cands:
@@ -399,7 +406,7 @@ async def handle_download_item(job: Job) -> None:
             if any(transient(error) for error in errors):
                 raise TransientDownloadError(message)
             raise PermanentError(message)
-        await update_item(item_id, status="needs_review", error="Не найдено ни в одном источнике")
+        await update_item(item_id, status="needs_review", error="Подходящая запись не найдена в доступных источниках")
     elif not meta:
         sure = classify(all_cands, get_settings().cfg.matching) == "auto"
         await update_item(item_id, status="needs_review",
@@ -466,6 +473,14 @@ async def search_reuploads(q: TrackQuery, item_id: int, *, searched: list | None
     return rank_candidates(q, [c for cands, _ in found for c in cands if trusted_original(c, cfg)], cfg)
 
 
+def merge_candidate_failure(previous: str, current: str) -> str:
+    from app.jobs.retry_policy import transient
+
+    if previous and transient(previous) and not transient(current):
+        return previous
+    return current or previous
+
+
 async def try_candidates(item_id: int, user_id: int, q: TrackQuery, meta: dict[str, Any], cands: list[Candidate],
                          stage: Path, force: bool, *, warning: str | None = None) -> tuple[bool, str]:
     """Download candidates one by one until one passes the post-download check and is imported. `warning` goes
@@ -489,8 +504,7 @@ async def try_candidates(item_id: int, user_id: int, q: TrackQuery, meta: dict[s
         provider = svc.providers.get(cand.provider)
         if provider is None:
             continue
-        await update_item(item_id, status="downloading", provider=cand.provider,
-                          chosen_candidate_json=cand.model_dump(mode="json"), progress=0)
+        await update_item(item_id, status="downloading", provider=cand.provider, progress=0)
         last_pub = [0.0]
         loop = asyncio.get_running_loop()
 
@@ -505,7 +519,9 @@ async def try_candidates(item_id: int, user_id: int, q: TrackQuery, meta: dict[s
         try:
             path = await provider.fetch(cand, stage, on_progress=on_progress)  # type: ignore[call-arg]
         except Exception as e:
-            last_reason = f"{cand.provider}: {e}"
+            from app.jobs.retry_policy import transient
+            reason = f"{cand.provider}: временный сбой загрузки" if transient(e) else f"{cand.provider}: {e}"
+            last_reason = merge_candidate_failure(last_reason, reason)
             log.warning("fetch failed %s: %r", cand.page_url, e, extra={"item_id": item_id})
             from app.source_status import record
             record(cand.provider, 'audio', False, str(e))
@@ -513,7 +529,7 @@ async def try_candidates(item_id: int, user_id: int, q: TrackQuery, meta: dict[s
         tolerance = candidate_duration_tolerance(q, cand, pcfg.matching)
         check = await probe.postcheck(path, q.duration_s or cand.duration_s, tolerance, pcfg.postcheck.silence_warn_s)
         if not check.ok:
-            last_reason = f"{cand.provider}: {check.reason}"
+            last_reason = merge_candidate_failure(last_reason, f"{cand.provider}: {check.reason}")
             path.unlink(missing_ok=True)
             continue
         from app.source_status import record
@@ -525,7 +541,7 @@ async def try_candidates(item_id: int, user_id: int, q: TrackQuery, meta: dict[s
 
 async def import_downloaded(item_id: int, user_id: int, q: TrackQuery, meta: dict[str, Any], cand: Candidate,
                             path: Path, check: Any, force: bool, *, warning: str | None = None) -> None:
-    await update_item(item_id, status="tagging", progress=1)
+    await update_item(item_id, status="tagging", progress=1, chosen_candidate_json=cand.model_dump(mode="json"))
     cover = await fetch_cover(meta.get("cover_url") or cand.cover_url)
     release_date = _parse_date(meta.get("release_date"))
     single = not meta.get("album")

@@ -6,6 +6,7 @@ import { Cover, ErrorState, SectionTitle, SkeletonRows } from '../components/ui'
 import { WaveHero } from '../components/WaveHero';
 import { community, type PublishedPlaylists } from '../lib/community';
 import { useHubEvent } from '../lib/events';
+import { useListen } from '../lib/listen';
 import { tracksWord } from '../lib/format';
 import { useAsync } from '../lib/hooks';
 import { enc, Link } from '../lib/router';
@@ -20,6 +21,7 @@ interface PersonalHome {
 
 export function HomePage() {
   const { me } = useSession();
+  const hasTrack = useListen(state => !!state.track);
   const library = useAsync(api.ndHome, []);
   const personal = useAsync((signal) => request<PersonalHome>('GET', '/api/experience/home', { signal }), []);
   const published = useAsync(signal => community<PublishedPlaylists>('/published-playlists?limit=4', signal), []);
@@ -44,6 +46,12 @@ export function HomePage() {
           <DeviceButton />
         </header>
         <WaveHero />
+        <nav className="flex items-center justify-center gap-2 px-4 pb-2 sm:hidden" aria-label="Быстрый доступ">
+          <Shortcut to="/liked" icon="heart" title="Понравившиеся" />
+          {hasTrack
+            ? <Shortcut to="/player?panel=queue" icon="queue" title="Очередь" />
+            : <Shortcut to="/playlists" icon="playlist" title="Плейлисты" />}
+        </nav>
       </div>
 
       <section className="pt-4" aria-labelledby="home-quick-title">
@@ -52,8 +60,8 @@ export function HomePage() {
           <Link to="/import" className="text-sm text-muted hover:text-fg">Перенести музыку</Link>
         </div>
         <div className="home-shortcuts home-quick-grid grid grid-cols-2 gap-2 px-4">
-          <Shortcut to="/liked" icon="heart" title="Понравившиеся" />
-          <Shortcut to="/playlists" icon="playlist" title="Плейлисты" />
+          <span className="hidden sm:block"><Shortcut to="/liked" icon="heart" title="Понравившиеся" /></span>
+          <span className={hasTrack ? '' : 'hidden sm:block'}><Shortcut to="/playlists" icon="playlist" title="Плейлисты" /></span>
           <Shortcut to="/profile" icon="user" title="Мой профиль" />
           {pinned.map(p => <Shortcut key={p.id} to={`/playlist/${enc(p.id)}`} icon="playlist"
             title={p.name} cover={p.cover_art ? `/api/nd/cover/${enc(p.cover_art)}?size=160` : null} />)}

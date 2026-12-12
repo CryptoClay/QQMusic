@@ -603,7 +603,7 @@ test('sharing a library track copies a guest link without navigating away', asyn
   await expect(page.getByText('Ссылка скопирована', {exact:true})).toBeVisible();
   expect(page.url()).toBe(original);
   const link = await page.evaluate(() => (window as any).__copiedTrackLink as string);
-  expect(link).toMatch(/\/#\/s\/[A-Za-z0-9_-]+$/);
+  expect(link).toMatch(/\/s\/[A-Za-z0-9_-]+$/);
   const guest = await browser.newContext({baseURL: testInfo.project.use.baseURL, viewport: page.viewportSize()});
   try {
     const shared = await guest.newPage();
@@ -620,6 +620,10 @@ test('sharing a library track copies a guest link without navigating away', asyn
       };
     });
     const stream = shared.waitForRequest(r => /\/api\/public\/[^/]+\/audio\//.test(new URL(r.url()).pathname));
+    const preview = await guest.request.get(link);
+    expect(await preview.text()).toContain('property="og:title"');
+    const token = new URL(link).pathname.split('/').pop();
+    expect((await guest.request.get('/api/public/' + token + '/cover')).ok()).toBeTruthy();
     await shared.goto(link);
     await expect(shared).toHaveURL(/#\/home\?share=/);
     await expect(shared.getByRole('heading', {name:'Главная'})).toBeVisible();
@@ -676,4 +680,23 @@ test('a catalog track link opens the selected recording after sign-in', async ({
   } finally {
     await context.close();
   }
+});
+
+
+test('mobile home restores the dock and opens favorites or queue in one tap', async ({page}) => {
+  await page.setViewportSize({width: 390, height: 780});
+  await audioProbe(page);
+  await login(page);
+  const shortcuts = page.getByRole('navigation', {name:'Быстрый доступ'});
+  await shortcuts.getByRole('link', {name:'Понравившиеся'}).click();
+  await expect(page).toHaveURL(/#\/liked$/);
+  await playlist(page);
+  await page.getByRole('button', {name:'Слушать', exact:true}).first().click();
+  await expect.poll(async () => (await audioState(page))?.time ?? 0).toBeGreaterThan(0.3);
+  const title = await page.getByRole('region', {name:'Прослушивание'}).locator('span[title]').first().getAttribute('title');
+  await page.goto('/#/home');
+  await page.reload();
+  await expect(page.getByRole('region', {name:'Прослушивание'}).getByText(title!, {exact:true})).toBeVisible();
+  await shortcuts.getByRole('link', {name:'Очередь'}).click();
+  await expect(page).toHaveURL(/#\/player\?panel=queue/);
 });

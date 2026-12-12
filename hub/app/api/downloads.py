@@ -232,7 +232,7 @@ async def create_batch(
                 meta["deezer_track_id"] = id_
         have = None if body.force else await find_existing(
             s, artist=q.artist, title=q.title, duration_s=q.duration_s, isrc=q.isrc,
-            deezer_track_id=meta.get("deezer_track_id"))
+            deezer_track_id=meta.get("deezer_track_id"), available_only=True)
         # a picked file the library has not got is downloaded next to the song's older version (`jobs.downloads`)
         if have and (it.candidate is None or have.source_url == it.candidate.page_url):
             owned += 1

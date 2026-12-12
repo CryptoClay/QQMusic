@@ -1,11 +1,13 @@
 """Revocable snapshot capabilities; anonymous clients never use the authenticated resolver."""
+import asyncio
 import mimetypes
 import re
 from datetime import timedelta
+from html import escape
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,9 +15,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.community import PRIVATE, collection_for, role_of
 from app.api.library_care import safe_path
 from app.auth import current_user, user_navidrome
+from app.config import get_settings
 from app.db import get_session
-from app.models import CommunityPlaylist, ShareLink, Track, User, utcnow
+from app.library import tagger
+from app.library.importer import album_reldir
+from app.models import Album, CommunityPlaylist, ShareLink, Track, User, utcnow
 from app.security import decrypt, encrypt, hash_token, new_token
+from app.web_guard import origin_of
 
 router = APIRouter(tags=["sharing"])
 
@@ -78,7 +84,9 @@ async def create_share(body: ShareIn, user: User = Depends(current_user),
                     collection_id=collection_id, tracks_json=tracks, expires_at=utcnow() + timedelta(hours=body.hours))
     s.add(row)
     await s.flush()
-    return {"id": row.id, "url": "/#/s/" + token, "expires_at": row.expires_at,
+    return {"id": row.id, "url": "/#/s/" + token,
+            "preview_url": "/s/" + token if body.kind == "track" and row.access == "public" else None,
+            "expires_at": row.expires_at,
             "access": row.access, "track_count": len(tracks)}
 
 
@@ -151,3 +159,77 @@ async def public_audio(token: str, uid: str, user: User | None = Depends(optiona
     path = safe_path(track.path)
     return FileResponse(path, media_type=mimetypes.guess_type(path.name)[0] or "application/octet-stream",
                         headers=PRIVATE | {"Referrer-Policy": "no-referrer"})
+
+
+PREVIEW_HEADERS = {"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"}
+
+
+async def preview_track(s, token):
+    row = await available_link(s, token, None)
+    if row.access != "public" or len(row.tracks_json) != 1:
+        return None
+    track = await s.scalar(select(Track).where(Track.uid == row.tracks_json[0]))
+    return track if track and safe_path(track.path).is_file() else None
+
+
+@router.get("/s/{token}", include_in_schema=False)
+async def link_preview(token: str, request: Request,
+                       s: AsyncSession = Depends(get_session, scope="function")):
+    try:
+        track = await preview_track(s, token)
+    except HTTPException as error:
+        if error.status_code not in (403, 404):
+            raise
+        track = None
+    static = get_settings().static_dir
+    index = static / "index.html"
+    if not index.is_file():
+        raise HTTPException(503, "Веб-приложение недоступно")
+    shell = await asyncio.to_thread(index.read_text, encoding="utf-8")
+    if track is None:
+        return HTMLResponse(shell, headers=PREVIEW_HEADERS)
+
+    origin = origin_of(get_settings().public_hub_url or str(request.base_url))
+    if origin is None:
+        return HTMLResponse(shell, headers=PREVIEW_HEADERS)
+    title = f"{track.title} — {track.artist}"
+    image = f"{origin}/api/public/{token}/cover"
+    fields = {
+        "og:type": "music.song",
+        "og:site_name": "QQMusic",
+        "og:url": f"{origin}/s/{token}",
+        "og:title": title,
+        "og:description": f"{track.artist} · Слушать в QQMusic",
+        "og:image": image,
+        "og:image:alt": f"Обложка «{track.title}»",
+    }
+    meta = [f'<meta property="{name}" content="{escape(value, quote=True)}">' for name, value in fields.items()]
+    meta.append('<meta name="twitter:card" content="summary">')
+    meta.append('<meta name="referrer" content="no-referrer">')
+    shell = shell.replace("<title>QQMusic</title>", f"<title>{escape(title)} · QQMusic</title>", 1)
+    return HTMLResponse(shell.replace("</head>", "\n".join(meta) + "\n</head>", 1), headers=PREVIEW_HEADERS)
+
+
+@router.head("/api/public/{token}/cover", include_in_schema=False)
+@router.get("/api/public/{token}/cover")
+async def public_cover(token: str, s: AsyncSession = Depends(get_session, scope="function")):
+    track = await preview_track(s, token)
+    if track is None:
+        raise HTTPException(404, "Обложка недоступна")
+    album = await s.get(Album, track.album_id) if track.album_id else None
+
+    def cover_bytes():
+        album_cover = safe_path(str(album_reldir(album) / "cover.jpg")) if album else None
+        try:
+            data = album_cover.read_bytes() if album_cover and album_cover.is_file() else tagger.read_cover(safe_path(track.path))
+            return tagger.prepare_cover(data, max_px=512) if data else None
+        except (OSError, ValueError):
+            return None
+
+    data = await asyncio.to_thread(cover_bytes)
+    if data:
+        return Response(data, media_type="image/jpeg", headers=PREVIEW_HEADERS)
+    icon = get_settings().static_dir / "icons" / "icon-512.png"
+    if not icon.is_file():
+        raise HTTPException(404, "Обложка недоступна")
+    return FileResponse(icon, media_type="image/png", headers=PREVIEW_HEADERS)

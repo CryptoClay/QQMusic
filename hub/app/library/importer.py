@@ -210,8 +210,27 @@ async def import_file(s: AsyncSession, src: Path, spec: ImportSpec) -> Track:
             added_by=spec.added_by,
         )
 
+        ext = src.suffix.lstrip(".").lower() or "mp3"
+        name = track_filename(spec.disc_no, spec.track_no, spec.title, ext)
+        dest = album_dir / name
+        relative = (album_dir_rel / name).as_posix()
+        on_disk = dest.exists()
+        candidate = None if on_disk else await s.scalar(select(Track).where(Track.path == relative))
+        missing = None
+        if candidate and not spec.force and spec.source != "upload" and track.deezer_track_id:
+            if (candidate.album_id == album.id and candidate.deezer_track_id == track.deezer_track_id
+                    and candidate.fingerprint == track.fingerprint):
+                # Restore the same catalog recording without breaking its UUID or Navidrome references.
+                missing = candidate
+        if missing is None and (on_disk or candidate):
+            rows = await s.scalars(select(Track.path).where(
+                Track.path.startswith(album_dir_rel.as_posix() + "/", autoescape=True)))
+            names = {path.name for value in rows if (path := PurePosixPath(value)).parent == album_dir_rel}
+            dest = (next_version_path(dest, reserved=names) if spec.force
+                    else unique_path(album_dir, name, reserved=names))
+
         await asyncio.to_thread(
-            tagger.write_tags, src, tagdata_for(track, album, cover=cover, artists=spec.artists,
+            tagger.write_tags, src, tagdata_for(missing or track, album, cover=cover, artists=spec.artists,
                                                 track_total=spec.track_total)
         )
 
@@ -219,20 +238,25 @@ async def import_file(s: AsyncSession, src: Path, spec: ImportSpec) -> Track:
         track.size_bytes = (await asyncio.to_thread(src.stat)).st_size
         staging = get_settings().staging_dir
         excluded = src.relative_to(staging).as_posix() if src.is_relative_to(staging) else None
+        if missing is not None and missing.added_by == spec.added_by:
+            missing.size_bytes = 0
         await storage_budget(s, spec.added_by, track.size_bytes, excluded)
 
-        ext = src.suffix.lstrip(".").lower() or "mp3"
-        name = track_filename(spec.disc_no, spec.track_no, spec.title, ext)
-        dest = album_dir / name
-        if dest.exists():
-            dest = next_version_path(dest) if spec.force else unique_path(album_dir, name)
         await asyncio.to_thread(_move, src, dest)
         if cover and not (album_dir / "cover.jpg").is_file():
             await asyncio.to_thread(_write_cover_file, album_dir, cover)
             album.cover_path = (album_dir_rel / "cover.jpg").as_posix()
 
-        track.path = PurePosixPath(album_dir_rel, dest.name).as_posix()
-        s.add(track)
+        if missing is not None:
+            missing.size_bytes = track.size_bytes
+            missing.bitrate_kbps, missing.codec = track.bitrate_kbps, track.codec
+            missing.source, missing.source_url = track.source, track.source_url
+            missing.source_upload_date = track.source_upload_date
+            missing.warnings = track.warnings
+            track = missing
+        else:
+            track.path = (album_dir_rel / dest.name).as_posix()
+            s.add(track)
         await s.flush()
         log.info("imported %s", track.path, extra={"user_id": spec.added_by})
         return track

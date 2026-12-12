@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Collection
 from pathlib import Path, PurePosixPath
 
 _INVALID_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f\x7f]')
@@ -68,16 +69,16 @@ def _split_ext(name: str) -> tuple[str, str]:
     return name, ""
 
 
-def unique_path(dir: Path, name: str) -> Path:
+def unique_path(dir: Path, name: str, *, reserved: Collection[str] = ()) -> Path:
     """`dir/name`, or `dir/stem (2).ext`, `dir/stem (3).ext`, ... if the name is already taken."""
     candidate = dir / name
-    if not candidate.exists():
+    if not candidate.exists() and candidate.name not in reserved:
         return candidate
     stem, ext = _split_ext(name)
     n = 2
     while True:
         candidate = dir / f"{stem} ({n}){ext}"
-        if not candidate.exists():
+        if not candidate.exists() and candidate.name not in reserved:
             return candidate
         n += 1
 
@@ -93,11 +94,11 @@ def version_suffixed(name: str, suffix: str | int) -> str:
     return f"{stem} [{label}]{ext}"
 
 
-def next_version_path(path: Path) -> Path:
+def next_version_path(path: Path, *, reserved: Collection[str] = ()) -> Path:
     """First free `stem [vN].ext` (N >= 2) next to `path`."""
     n = 2
     while True:
         candidate = path.with_name(version_suffixed(path.name, n))
-        if not candidate.exists():
+        if not candidate.exists() and candidate.name not in reserved:
             return candidate
         n += 1

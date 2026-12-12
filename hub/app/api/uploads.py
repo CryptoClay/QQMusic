@@ -186,7 +186,7 @@ async def _review_uploads(body, user, s):
         rows = await s.scalars(select(Album).where(func.lower(Album.title) == func.lower(title.strip())).limit(30))
         suggested = next((a for a in rows if normalize_artist(a.album_artist).latin
                           == normalize_artist(album_artist).latin and (not body.album.year or a.year == body.album.year)), None)
-    seen = set()
+    seen = {}
     tracks = []
     for i, tr in enumerate(body.tracks):
         u = await _own(s, user, tr.upload_id)
@@ -196,10 +196,16 @@ async def _review_uploads(body, user, s):
                                     duration_s=round(duration) if duration else None,
                                     deezer_track_id=tr.catalog_ref[3:] if tr.catalog_ref else None)
         key = (fingerprint(tr.artist, tr.title), tr.catalog_ref)
+        duplicate = (
+            {"title": prior.title, "artist": prior.artist, "album_id": prior.album_id,
+             "duration_s": prior.duration_s, "track_no": None}
+            if prior else seen.get(key)
+        )
         tracks.append({"id": u.id, "title": tr.title, "artist": tr.artist, "track_no": tr.track_no or i + 1,
-                       "disc_no": tr.disc_no or 1, "duplicate": bool(prior or key in seen),
+                       "disc_no": tr.disc_no or 1, "duplicate": duplicate is not None, "duplicate_of": duplicate,
                        "filename": u.orig_name, "duration_s": duration})
-        seen.add(key)
+        seen.setdefault(key, {"title": tr.title, "artist": tr.artist, "album_id": None,
+                              "duration_s": duration, "track_no": tr.track_no or i + 1})
     return {"album": title, "album_artist": album_artist, "year": selected.year if selected else body.album.year,
             "genre": selected.genre if selected else body.album.genre,
             "release_type": selected.release_type if selected else body.album.release_type, "tracks": tracks,
@@ -371,6 +377,25 @@ async def submissions(response: Response, user: User = Depends(current_user),
     rows = await s.scalars(select(UploadSubmission).where(UploadSubmission.user_id == user.id)
                            .order_by(UploadSubmission.id.desc()).limit(50))
     return [submission_out(row) for row in rows]
+
+
+@router.get("/submissions/{submission_id}/draft")
+async def rejected_draft(submission_id: int, response: Response, user: User = Depends(current_user),
+                         s: AsyncSession = Depends(get_session, scope="function")):
+    response.headers.update(NO_STORE)
+    row = await s.get(UploadSubmission, submission_id)
+    if row is None or row.user_id != user.id:
+        raise HTTPException(404, "Заявка не найдена")
+    if row.status != "rejected":
+        raise HTTPException(409, "Исправить можно отклонённую заявку")
+    payload = UploadCommitIn.model_validate(row.payload)
+    uploads = []
+    for track in payload.tracks:
+        u = await _own(s, user, track.upload_id)
+        if u.status != "uploaded" or not _abs(u).is_file():
+            raise HTTPException(409, "Файл уже отправлен на проверку, опубликован или удалён")
+        uploads.append(upload_out(u))
+    return {"payload": payload, "uploads": uploads}
 
 
 @router.get("/moderation")

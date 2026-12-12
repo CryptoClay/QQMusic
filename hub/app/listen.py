@@ -277,17 +277,31 @@ async def open_media(selected: str | Choice, range_header: str | None, *, ahead:
     c = await choose(selected, background=ahead, full_only=full_only) if isinstance(selected, str) else selected
     ref = c.ref
     lite = quality == MOBILE
-    media = await _open_media_choice(c, range_header, ahead=ahead, lite=lite)
+    media = await _open_audio(c, range_header, ahead=ahead, lite=lite)
     if isinstance(media, ListenError) and c.kind == "full" and c.candidate:
         # Source preparation failed before audio was sent. Keep seek errors on the current file.
         _reject(c, c.candidate)
-        c = await choose(ref, background=ahead, stale=c, full_only=full_only)
-        media = await _open_media_choice(c, range_header, ahead=ahead, lite=lite)
+        try:
+            c = await choose(ref, background=ahead, stale=c, full_only=full_only)
+        except ListenError as error:
+            if error.code == "full_unavailable":
+                raise ListenError(503, "Найденный источник не отдаёт аудио. Повторите попытку позже.",
+                                  code="sources_unavailable") from media
+            raise
+        media = await _open_audio(c, range_header, ahead=ahead, lite=lite)
     if isinstance(media, ListenError):
         raise media
+    return media
+
+
+async def _open_audio(c: Choice, range_header: str | None, *, ahead: bool, lite: bool) -> Media | ListenError:
+    media = await _open_media_choice(c, range_header, ahead=ahead, lite=lite)
     if media is not None:
         return media
-    resp, src = await open_stream(c, range_header)
+    try:
+        resp, src = await open_stream(c, range_header)
+    except ListenError as error:
+        return error
     _heard(c)
     media = _upstream_media(c, resp, src)
     if lite:
@@ -692,8 +706,7 @@ async def _resolve(ref: str, *, probe: bool, remembered: bool, full_only: bool =
         choice = await (_resolve_deezer(ref, id_, probe, full_only=full_only, excluded=excluded) if src == "dz" else _resolve_hitmoz(ref, id_, probe))
         how = "probed" if probe else "searched"
         if full_only and choice.kind == "preview":
-            raise ListenError(503, "Полная версия пока недоступна в подключённых источниках.",
-                              code="full_unavailable")
+            raise _full_unavailable()
         await _save(choice)
     _prune()
     _choices[ref] = choice
@@ -737,6 +750,11 @@ async def _resolve_song(ref: str, song_id: str) -> Choice:
     choice = Choice(ref, "library", found[1], found[2], found[3], path=path, nd_song_id=song_id)
     _choices[ref] = choice
     return choice
+
+
+def _full_unavailable() -> ListenError:
+    return ListenError(503, "Полная версия не найдена в доступных источниках.",
+                       code="full_unavailable")
 
 
 async def _resolve_deezer(ref: str, id_: str, probe: bool, *, full_only: bool = False,
@@ -788,7 +806,7 @@ async def _resolve_deezer(ref: str, id_: str, probe: bool, *, full_only: bool = 
                 if await _opens_bounded(choice):
                     return choice
                 trouble.append(f"{p.name}: файлы не открываются")
-    elif cands := await _search_all(ref, providers, pq, trouble, full_only=full_only):
+    elif cands := await _search_all(ref, providers, pq, trouble, excluded=excluded, full_only=full_only):
         return full(cands)
 
     # A failed regular source must not silently turn a full-song request into a short preview.
@@ -806,11 +824,17 @@ async def _resolve_deezer(ref: str, id_: str, probe: bool, *, full_only: bool = 
     path, nd_song_id = await _library_file(query)
     if path:
         return Choice(ref, "library", q.artist, q.title, q.duration_s, path=path, nd_song_id=nd_song_id, query=query)
+    if full_only:
+        if trouble:
+            raise ListenError(503, "Часть источников сейчас недоступна. Повторите попытку позже.",
+                              code="sources_unavailable")
+        raise _full_unavailable()
     choice = Choice(ref, "preview", q.artist, q.title, PREVIEW_S, query=query, transient=bool(trouble))
-    if t.preview_url and (full_only or not probe or await _opens_bounded(choice)):
+    if t.preview_url and (not probe or await _opens_bounded(choice)):
         return choice
     if trouble:
-        raise ListenError(502, "Источники недоступны: " + "; ".join(trouble))
+        raise ListenError(502, "Часть источников сейчас недоступна. Повторите попытку позже.",
+                          code="sources_unavailable")
     raise ListenError(404, "Трек не нашёлся ни в одном источнике")
 
 
@@ -845,9 +869,11 @@ async def _search(ref: str, p, pq: TrackQuery, trouble: list[str], *, timeout_s:
     return [c for c in cands if (c.provider, c.provider_id) not in excluded][:MAX_TRIES_PER_PROVIDER]
 
 
-async def _search_all(ref: str, providers: list, pq: TrackQuery, trouble: list[str], *, full_only: bool = False) -> list[Candidate]:
+async def _search_all(ref: str, providers: list, pq: TrackQuery, trouble: list[str], *,
+                      excluded: frozenset[tuple[str, str]] = frozenset(), full_only: bool = False) -> list[Candidate]:
     """All sources at once; the first in source order that has the track wins (the rest are cancelled)."""
-    tasks = [asyncio.create_task(_search(ref, p, pq, trouble, full_only=full_only)) for p in providers]
+    tasks = [asyncio.create_task(_search(ref, p, pq, trouble, excluded=excluded, full_only=full_only))
+             for p in providers]
     try:
         for t in tasks:
             if cands := await t:
@@ -856,6 +882,7 @@ async def _search_all(ref: str, providers: list, pq: TrackQuery, trouble: list[s
     finally:
         for t in tasks:
             t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 async def _resolve_hitmoz(ref: str, id_: str, probe: bool) -> Choice:
@@ -876,7 +903,7 @@ async def _library_file(query: dict) -> tuple[Path | None, str | None]:
     """The owned file of this track and its Navidrome song id."""
     async with session_scope() as s:
         t = await find_existing(s, artist=query["artist"], title=query["title"], duration_s=query.get("duration_s"),
-                                isrc=query.get("isrc"), deezer_track_id=query.get("deezer_track_id"))
+                                isrc=query.get("isrc"), deezer_track_id=query.get("deezer_track_id"), available_only=True)
         rel, nd_song_id = (t.path, t.nd_song_id) if t else (None, None)
     path = get_settings().library_dir / rel if rel else None
     return (path, nd_song_id) if path and path.is_file() else (None, None)
