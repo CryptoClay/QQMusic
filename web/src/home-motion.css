@@ -402,3 +402,54 @@
     animation: home-frequency-meter 1.3s ease-in-out infinite alternate;
   }
 }
+
+.home-wave-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  margin-top: 12px;
+}
+
+.home-wave-controls .home-wave-skip { display: none; }
+
+@media (max-width: 639px) {
+  .home-launch-grid .home-frequency {
+    min-height: clamp(254px, 41svh, 385px);
+    align-items: center;
+    justify-content: flex-end;
+    padding: 22px 12px 25px;
+    text-align: center;
+    background:
+      radial-gradient(ellipse at 76% 12%, #59446199, transparent 53%),
+      radial-gradient(ellipse at 40% 45%, #246f5d, #153a37 56%, #131e25 90%);
+  }
+
+  .home-frequency #home-frequency-title {
+    font-size: clamp(1.8rem, 8vw, 2.8rem);
+    line-height: 1.05;
+    color: #effcf6;
+    text-shadow: 0 2px 26px #091c18;
+  }
+
+  .home-frequency-bars {
+    inset: 12% 7% auto;
+    width: 86%;
+    height: 58%;
+    gap: clamp(4px, 1.3vw, 8px);
+    opacity: .53;
+    transform: rotate(-13deg);
+    filter: drop-shadow(0 0 12px #9cf4b673);
+  }
+
+  .home-frequency-bars span {
+    max-width: 11px;
+    background: linear-gradient(#d8f4c2, #62d9aa 44%, #5b5f9c);
+  }
+
+  .home-wave-controls { margin-top: 16px; }
+  .home-wave-controls .home-wave-skip { display: inline-flex; background: #102923a6; }
+  .home-wave-controls .home-wave-button { justify-content: center; width: 60px; height: 60px; padding: 0; }
+  .home-wave-controls .home-wave-button span { display: none; }
+  .home-wave-controls .home-wave-button svg { width: 26px; height: 26px; }
+}

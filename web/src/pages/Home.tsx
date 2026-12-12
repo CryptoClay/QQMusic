@@ -50,8 +50,8 @@ export function HomePage() {
         <DeviceButton />
       </header>
       <div className="home-launch-grid grid gap-3 px-4" data-reveal>
-        <ContinueCard resume={home?.resume} loading={personal.loading} failed={!!personal.error} onRetry={() => reload()} />
         <WaveHero />
+        <ContinueCard resume={home?.resume} loading={personal.loading} failed={!!personal.error} onRetry={() => reload()} />
       </div>
 
       <section className="pt-4" aria-labelledby="home-quick-title">

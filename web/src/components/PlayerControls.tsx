@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import {
   cycleRepeat,
   cycleShuffle,
@@ -44,10 +44,13 @@ export function PlayButton({ large = false }: { large?: boolean }) {
   );
 }
 
-export function Transport({ large = false }: { large?: boolean }) {
+export function Transport({ large = false, showRepeat = true, edgeActions }: {
+  large?: boolean;
+  showRepeat?: boolean;
+  edgeActions?: { first: ReactNode; last: ReactNode };
+}) {
   const shuffle = useListen((s) => s.shuffle);
   const smart = useListen((s) => s.smart);
-  const repeat = useListen((s) => s.repeat);
   const onWave = useListen((s) => s.context.startsWith('wave:'));
   const canNext = useListen((s) => hasNext(s) || (s.repeat === 'all' && !s.context.startsWith('wave:')));
   const canPrev = useListen(hasPrev);
@@ -57,7 +60,7 @@ export function Transport({ large = false }: { large?: boolean }) {
       role="group"
       aria-label="Управление воспроизведением"
     >
-      <IconButton
+      {edgeActions ? edgeActions.first : <IconButton
         icon={smart ? 'shuffleSmart' : 'shuffle'}
         label={shuffle ? 'Перемешивание включено' : 'Перемешать'}
         aria-pressed={shuffle}
@@ -65,7 +68,7 @@ export function Transport({ large = false }: { large?: boolean }) {
         onClick={cycleShuffle}
         size={large ? 22 : 17}
         className={cx(large ? 'h-11 w-11' : 'h-8 w-8', shuffle && !onWave ? '!text-accent' : '!text-muted')}
-      />
+      />}
       <IconButton
         icon="prev"
         label={canPrev ? 'Предыдущий трек' : 'Сначала'}
@@ -82,16 +85,24 @@ export function Transport({ large = false }: { large?: boolean }) {
         size={large ? 29 : 21}
         className={large ? 'h-11 w-11' : 'h-9 w-9'}
       />
-      <IconButton
-        icon={repeat === 'one' ? 'repeat1' : 'repeat'}
-        label={repeat === 'off' ? 'Повтор выключен' : repeat === 'all' ? 'Повтор очереди' : 'Повтор трека'}
-        aria-pressed={repeat !== 'off'}
-        disabled={onWave && repeat !== 'one'}
-        onClick={cycleRepeat}
-        size={large ? 22 : 17}
-        className={cx(large ? 'h-11 w-11' : 'h-8 w-8', repeat !== 'off' ? '!text-accent' : '!text-muted')}
-      />
+      {edgeActions ? edgeActions.last : showRepeat ? <RepeatButton large={large} /> : <span aria-hidden="true" className="h-11 w-11 shrink-0" />}
     </div>
+  );
+}
+
+export function RepeatButton({ large = false }: { large?: boolean }) {
+  const repeat = useListen((s) => s.repeat);
+  const onWave = useListen((s) => s.context.startsWith('wave:'));
+  return (
+    <IconButton
+      icon={repeat === 'one' ? 'repeat1' : 'repeat'}
+      label={repeat === 'off' ? 'Повтор выключен' : repeat === 'all' ? 'Повтор очереди' : 'Повтор трека'}
+      aria-pressed={repeat !== 'off'}
+      disabled={onWave && repeat !== 'one'}
+      onClick={cycleRepeat}
+      size={large ? 22 : 17}
+      className={cx(large ? 'h-11 w-11' : 'h-8 w-8', repeat !== 'off' ? '!text-accent' : '!text-muted')}
+    />
   );
 }
 

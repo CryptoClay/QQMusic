@@ -5,28 +5,22 @@ import { Icon } from '../components/Icon';
 import { LikeButton } from '../components/LikeButton';
 import { MusicTrack } from '../components/MusicTrack';
 import { PlayerQueue } from '../components/PlayerQueue';
-import { SeekBar, Transport, VolumeControl } from '../components/PlayerControls';
+import { RepeatButton, SeekBar, Transport, VolumeControl } from '../components/PlayerControls';
 import { TrackMenuButton } from '../components/TrackMenu';
 import { usePreparation } from '../components/Preparation';
 import { Button, Cover, Empty, IconButton, cx } from '../components/ui';
-import { useMusicSettings, type RadioMode } from '../lib/music';
 import { useDesktop } from '../lib/desktop';
-import { downloadRef, hasNext, next, playListening, previousTrack, restartLoadingTrack, seek, stopListening, useListen } from '../lib/listen';
+import { setPlaybackDislike, useDisliked, type DislikeTarget } from '../lib/dislikes';
+import { cycleShuffle, downloadRef, hasNext, next, playListening, previousTrack, restartLoadingTrack, seek, stopListening, useListen } from '../lib/listen';
 import { playbackDiagnosticText } from '../lib/playbackDiagnostics';
 import { copyText } from '../lib/share';
 import { toast } from '../lib/ui';
 import { coverSwipeTrack } from '../lib/playbackRecovery';
 import { providerLabel } from '../lib/format';
-import { Link, enc, goBack, useRoute } from '../lib/router';
+import { Link, enc, goBack, navigate, useRoute } from '../lib/router';
 import { addRec, hideRec } from '../lib/smartShuffle';
-import { canWave, seedKey, startWave, trackSeed, useWave } from '../lib/wave';
 
-const views = [
-  { id: 'art', label: 'Обложка', icon: 'disc' },
-  { id: 'queue', label: 'Очередь', icon: 'queue' },
-  { id: 'lyrics', label: 'Текст песни', icon: 'lyrics' },
-] as const;
-type PlayerView = (typeof views)[number]['id'];
+type PlayerView = 'art' | 'queue' | 'lyrics';
 
 export function PlayerPage() {
   const track = useListen((s) => s.track);
@@ -52,13 +46,11 @@ export function PlayerPage() {
   const gesture = useRef<{ id: number; x: number; y: number; at: number } | null>(null);
   const [coverTransition, setCoverTransition] = useState<'next' | 'prev'>();
   const [busy, setBusy] = useState(false);
-  const [radioMode, setRadioMode] = useState<RadioMode | null>(null);
-  const { starting } = useWave();
-  const settings = useMusicSettings();
   const desktop = useDesktop();
-  const requestedView = views.find(({ id }) => id === requestedPanel)?.id;
+  const requestedView = requestedPanel === 'queue' || requestedPanel === 'lyrics' || requestedPanel === 'art' ? requestedPanel : null;
   const view = viewOverride?.request === requestedPanel ? viewOverride.view : requestedView ?? (desktop ? 'queue' : 'art');
   const showArtwork = desktop || view === 'art';
+  const togglePanel = (panel: 'queue' | 'lyrics') => setViewOverride({ request: requestedPanel, view: view === panel ? 'art' : panel });
   if (!track)
     return (
       <div className="pt-safe min-h-dvh">
@@ -90,13 +82,13 @@ export function PlayerPage() {
       : (preparing ?? (phase === 'resolving' ? 'Ищу файл…' : phase === 'loading' ? 'Загрузка…' : source));
   const quality = info?.bitrate_kbps && phase === 'playing' ? `${info.bitrate_kbps} кбит/с` : null;
   const sourceLabel = [source, quality].filter(Boolean).join(' · ');
-  const waveSeed = trackSeed({ ...track, nd_song_id: info?.nd_song_id });
   const artist = track.artists?.find((a) => a.ref);
   const download = async () => {
     setBusy(true);
     await downloadRef(track.ref);
     setBusy(false);
   };
+  const like = <LikeButton songId={ndSongId} refId={track.ref} title={track.title} data={{ ...track }} size={24} />;
   return (
     <div className="player-stage" data-view={view} data-wide={desktop}>
       <div className="player-backdrop" aria-hidden="true">
@@ -113,30 +105,11 @@ export function PlayerPage() {
           <p className="text-xs font-medium text-muted">Сейчас играет</p>
           <p className="truncate text-sm font-semibold">{contextLabel(context)}</p>
         </div>
-        <TrackMenuButton
-          track={{ ...track, nd_song_id: info?.nd_song_id }}
-          inPlayer
-          extra={[
-            { icon: 'timer', label: 'Таймер сна', onClick: () => openPlayerTool('sleep') },
-            { icon: 'devices', label: 'Устройства и управление', onClick: () => openPlayerTool('devices') },
-            { icon: 'keyboard', label: 'Горячие клавиши', onClick: () => openPlayerTool('shortcuts') },
-            { icon: 'paste', label: 'Скопировать диагностику', onClick: () => {
-              void copyText(playbackDiagnosticText()).then(ok => toast(ok ? 'Диагностика скопирована' : 'Не удалось скопировать диагностику', ok ? 'success' : 'error'));
-            } },
-            {
-              icon: 'x',
-              label: 'Закрыть плеер',
-              onClick: () => {
-                stopListening();
-                goBack('/home');
-              },
-            },
-          ]}
-          className="border border-white/10 bg-white/5"
-        />
+        <IconButton icon="queue" label="Очередь воспроизведения" aria-pressed={view === 'queue'}
+          className="player-queue-toggle" onClick={() => togglePanel('queue')} />
       </header>
       <div className="player-layout">
-        {showArtwork && <div className="player-artwork" id="player-artwork">
+        {showArtwork && <div className="player-artwork">
           <div
             className="player-art-window w-full select-none"
             data-player-swipe
@@ -206,16 +179,35 @@ export function PlayerPage() {
                 )}
               </p>
             </div>
-            <LikeButton
-              songId={info?.nd_song_id}
-              refId={track.ref}
-              title={track.title}
-              data={{ ...track }}
-              size={25}
+            {desktop && like}
+            <TrackMenuButton
+              track={{ ...track, nd_song_id: ndSongId }}
+              inPlayer
+              extra={[
+                ...(!desktop && !context.startsWith('wave:') ? [{ icon: 'shuffle' as const, label: 'Режим перемешивания', onClick: cycleShuffle }] : []),
+                { icon: 'sliders', label: 'Музыка и звук', onClick: () => navigate('/music-settings') },
+                { icon: 'timer', label: 'Таймер сна', onClick: () => openPlayerTool('sleep') },
+                { icon: 'devices', label: 'Устройства и управление', onClick: () => openPlayerTool('devices') },
+                { icon: 'keyboard', label: 'Горячие клавиши', onClick: () => openPlayerTool('shortcuts') },
+                { icon: 'paste', label: 'Скопировать диагностику', onClick: () => {
+                  void copyText(playbackDiagnosticText()).then(ok => toast(ok ? 'Диагностика скопирована' : 'Не удалось скопировать диагностику', ok ? 'success' : 'error'));
+                } },
+                {
+                  icon: 'x',
+                  label: 'Закрыть плеер',
+                  onClick: () => {
+                    stopListening();
+                    goBack('/home');
+                  },
+                },
+              ]}
             />
           </div>
           <div className="mt-2"><SeekBar /></div>
-          <div className="player-transport"><Transport large /></div>
+          <div className="player-transport"><Transport large showRepeat={false} edgeActions={desktop ? undefined : {
+              first: <DislikeTrackButton track={{ ref: track.ref, nd_song_id: ndSongId, title: track.title, artist: track.artist }} />,
+              last: like,
+            }} /></div>
           {(waiting || phase === 'error') && status && (
             <p className={cx('mt-2 text-center text-xs', phase === 'error' ? 'text-danger' : 'text-muted')}
               role={phase === 'error' ? 'alert' : 'status'}>{status}</p>
@@ -226,13 +218,10 @@ export function PlayerPage() {
             </Button>
             {canSkip && <Button small onClick={next}>Следующий</Button>}
           </div>}
-          <div className="player-views" role="group" aria-label="Вид плеера">
-            {views.map(({ id, label, icon }) => (
-              <button type="button" key={id} aria-pressed={id === view}
-                onClick={() => setViewOverride({ request: requestedPanel, view: id })}>
-                <Icon name={icon} size={17} /> {label}
-              </button>
-            ))}
+          <div className="player-views" role="group" aria-label="Дополнительные кнопки плеера">
+            <RepeatButton large />
+            <IconButton icon="sliders" size={21} label="Качество звука" onClick={() => openPlayerTool('quality')} />
+            <IconButton icon="lyrics" label="Текст песни" aria-pressed={view === 'lyrics'} onClick={() => togglePanel('lyrics')} />
           </div>
           <div className="player-utilities">
             <div className="flex items-center gap-1">
@@ -258,14 +247,6 @@ export function PlayerPage() {
               </Link>
               <SleepButton />
               <DeviceButton />
-              <Link
-                to="/music-settings"
-                title="Музыка и звук"
-                aria-label="Музыка и звук"
-                className="player-tool-link"
-              >
-                <Icon name="sliders" size={19} />
-              </Link>
             </div>
           </div>
           {!waiting && phase !== 'error' && sourceLabel && <p className="player-source text-xs text-muted">{sourceLabel}</p>}
@@ -277,36 +258,10 @@ export function PlayerPage() {
               <IconButton icon="minus" label="Не рекомендовать здесь" onClick={() => void hideRec(track)} size={17} />
             </div>
           )}
-          {canWave() && waveSeed && (
-            <details className="mt-3 rounded-xl border border-white/[.07] px-4 text-sm">
-              <summary className="cursor-pointer py-3 font-medium">Моя волна по треку</summary>
-              <select
-                aria-label="Знакомая музыка в радио по треку"
-                className="input mb-3"
-                value={radioMode ?? settings.radio_mode}
-                onChange={(e) => setRadioMode(e.target.value as RadioMode)}
-              >
-                <option value="favorites">Больше знакомого</option>
-                <option value="normal">Баланс знакомого и нового</option>
-                <option value="discover">Больше открытий</option>
-              </select>
-              <Button
-                block
-                small
-                icon="wave"
-                className="mb-3"
-                disabled={starting !== null}
-                busy={starting === seedKey(waveSeed)}
-                onClick={() => void startWave(waveSeed, 'player', radioMode ?? settings.radio_mode)}
-              >
-                Запустить волну
-              </Button>
-            </details>
-          )}
         </section>
         {view !== 'art' && (
           <aside key={view} className="player-panel" aria-label={view === 'queue' ? 'Список воспроизведения' : 'Текст текущего трека'}>
-            {view === 'queue' ? <PlayerQueue /> : (
+            {view === 'queue' ? <PlayerQueue timeline={!desktop} /> : (
               <PlayerLyrics
                 key={track.ref}
                 refId={track.ref}
@@ -323,6 +278,21 @@ export function PlayerPage() {
         )}
       </div>
     </div>
+  );
+}
+
+function DislikeTrackButton({ track }: { track: DislikeTarget }) {
+  const disliked = useDisliked(track);
+  const [busy, setBusy] = useState(false);
+  return (
+    <IconButton icon="ban" size={22} aria-pressed={disliked} busy={busy}
+      className={disliked ? 'text-accent' : 'text-muted'}
+      label={disliked ? 'Убрать «Не нравится»' : 'Не нравится'}
+      onClick={async () => {
+        setBusy(true);
+        try { await setPlaybackDislike(track, !disliked, track.ref); }
+        finally { setBusy(false); }
+      }} />
   );
 }
 

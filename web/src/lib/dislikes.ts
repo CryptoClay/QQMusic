@@ -2,6 +2,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 import { api } from '../api/client';
 import type { DislikeOut } from '../api/types';
 import { routeContext } from './plays';
+import { getListenState, next, stopListening } from './listen';
 import { toast, toastError } from './ui';
 
 /** «Не нравится» (MIXES.md 3.2): tracks and artists the user doesn't want in mixes and «Моя волна» — set here, in the
@@ -100,5 +101,13 @@ export async function setDisliked(t: DislikeTarget, on: boolean, quiet = false):
     emit();
     toastError(e);
     return false;
+  }
+}
+
+/** Mark or undo a dislike from playback controls. Skip only if the same song is still active. */
+export async function setPlaybackDislike(target: DislikeTarget, on: boolean, playingRef?: string | null) {
+  const active = getListenState().track;
+  if (await setDisliked(target, on) && on && active && active.ref === playingRef && active === getListenState().track && !next()) {
+    stopListening();
   }
 }

@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, memo, useEffect, useMemo, useRef, useState } from 'react';
 import { getListenState, moveInQueue, playQueueAt, removeFromQueue, useListen } from '../lib/listen';
 import { fmtDuration } from '../lib/format';
 import { Button, Cover, IconButton, cx } from './ui';
@@ -14,7 +14,7 @@ let nextRow = 0;
 
 const QUEUE_PAGE_SIZE = 80;
 
-export const PlayerQueue = memo(function PlayerQueue() {
+export const PlayerQueue = memo(function PlayerQueue({ timeline = false }: { timeline?: boolean }) {
   const queue = useListen((s) => s.queue);
   const index = useListen((s) => s.index);
   const phase = useListen((s) => s.phase);
@@ -72,12 +72,12 @@ export const PlayerQueue = memo(function PlayerQueue() {
   useEffect(() => {
     const row = current.current,
       panel = box.current;
-    if (panel) panel.scrollTop = row ? Math.max(0, row.offsetTop - panel.offsetTop - 64) : 0;
-  }, [page]);
+    if (panel) panel.scrollTop = row ? Math.max(0, row.offsetTop - panel.offsetTop - (timeline ? 210 : 64)) : 0;
+  }, [page, timeline]);
   return (
-    <section ref={box} aria-label="Очередь" className="player-queue min-h-0 overflow-y-auto">
+    <section ref={box} aria-label="Очередь" className={cx('player-queue min-h-0 overflow-y-auto', timeline && 'player-queue-timeline')}>
       <div className="sticky top-0 z-10 flex items-center justify-between gap-3 bg-[#202020] px-4 py-4">
-        <h2 className="font-semibold">Сейчас и далее</h2>
+        <h2 className="font-semibold">{timeline ? 'Очередь' : 'Сейчас и далее'}</h2>
         <span className="text-xs text-muted">
           {onWave ? 'Моя волна' : `Далее: ${Math.max(0, queue.length - index - 1)}`}
         </span>
@@ -105,9 +105,13 @@ export const PlayerQueue = memo(function PlayerQueue() {
       <ul className="space-y-1 px-2 pb-3">
         {queue.slice(start, start + QUEUE_PAGE_SIZE).map((track, offset) => {
           const i = start + offset;
+          const heading = i === index ? 'Сейчас играет' :
+            i === index + 1 || (i > index && offset === 0) ? 'Далее' :
+              i < index && offset === 0 ? 'Прослушано' : null;
           return (
+          <Fragment key={rowKey(track)}>
+          {timeline && heading && <li className="player-queue-heading"><h3>{heading}</h3></li>}
           <li
-            key={rowKey(track)}
             data-queue-index={i}
             ref={i === index ? current : undefined}
             aria-current={i === index ? 'true' : undefined}
@@ -190,7 +194,7 @@ export const PlayerQueue = memo(function PlayerQueue() {
               aria-label={`Слушать «${track.title}»`}
               className="flex min-w-0 flex-1 items-center gap-3 py-2.5 text-left"
             >
-              <span className="w-4 shrink-0 text-center text-[11px] tabular-nums text-dim">
+              <span className="player-queue-number w-4 shrink-0 text-center text-[11px] tabular-nums text-dim">
                 {i === index && phase === 'playing' ? (
                   <span className="player-equalizer" aria-label="Играет">
                     <i />
@@ -241,6 +245,7 @@ export const PlayerQueue = memo(function PlayerQueue() {
               className="!h-8 !w-8 !text-muted"
             />
           </li>
+          </Fragment>
           );
         })}
       </ul>

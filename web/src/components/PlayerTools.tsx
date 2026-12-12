@@ -7,6 +7,8 @@ import { getListenState, pause, useListen } from '../lib/listen';
 import { remoteDevice, remoteName, setRemoteAccess, useRemoteAccess, type PlayerDevice } from '../lib/remotePlayer';
 import { cancelSleep, scheduleSleep, useSleep } from '../lib/sleep';
 import { openPlayerTool, usePlayerTool } from '../lib/playerTools';
+import { setAudioQuality, supportsLightAudio, useAudioQuality, type AudioQuality } from '../lib/streamQuality';
+import { Icon } from './Icon';
 import { attempt } from '../lib/ui';
 import { Button, Empty, ErrorState, Field, IconButton, Notice, Sheet, cx } from './ui';
 import type { Song } from '../lib/community';
@@ -51,6 +53,9 @@ export function PlayerToolSheets() {
       <Sheet open={tool === 'sleep'} onClose={() => openPlayerTool(null)} title="Таймер сна">
         {tool === 'sleep' && <SleepOptions />}
       </Sheet>
+      <Sheet open={tool === 'quality'} onClose={() => openPlayerTool(null)} title="Качество звука">
+        {tool === 'quality' && <AudioQualityOptions />}
+      </Sheet>
       <Sheet open={tool === 'devices'} onClose={() => openPlayerTool(null)} title="Где слушаем?">
         {tool === 'devices' && <DeviceControls />}
       </Sheet>
@@ -80,6 +85,38 @@ export function PlayerToolSheets() {
     </>
   );
 }
+const audioQualities: { value: AudioQuality; title: string; description: string }[] = [
+  { value: 'original', title: 'Исходное', description: 'Формат и качество файла, доступного на источнике.' },
+  { value: 'auto', title: 'Автоматически', description: 'Экономит трафик, когда браузер сообщает о медленном соединении или включённой экономии.' },
+  { value: 'economy', title: 'Экономия трафика', description: 'Для тяжёлых файлов использует облегчённую версию, когда она доступна.' },
+];
+
+function AudioQualityOptions() {
+  const selected = useAudioQuality();
+  const [supported] = useState(() => supportsLightAudio(document.createElement('audio')));
+  return (
+    <div className="space-y-3">
+      <fieldset className="space-y-1">
+        <legend className="sr-only">Режим качества звука</legend>
+        {audioQualities.map(({ value, title, description }) => (
+          <label key={value} className="flex min-h-14 cursor-pointer items-center gap-3 rounded-xl px-3 py-2.5 hover:bg-raised focus-within:ring-1 focus-within:ring-accent has-disabled:opacity-50">
+            <input type="radio" name="audio-quality" value={value} checked={selected === value} className="sr-only"
+              disabled={value === 'economy' && !supported} onChange={() => setAudioQuality(value)} />
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-semibold">{title}</span>
+              <span className="mt-1 block text-xs text-muted">{description}</span>
+            </span>
+            {selected === value && <span className="text-accent"><Icon name="check" size={20} /></span>}
+          </label>
+        ))}
+      </fieldset>
+      <p className="px-3 text-xs text-muted">
+        {supported ? 'Настройка применяется со следующего трека.' : 'Этот браузер воспроизводит исходный поток. Облегчённый формат ему недоступен.'}
+      </p>
+    </div>
+  );
+}
+
 function SleepOptions() {
   const state = useSleep();
   const track = useListen((s) => s.track);

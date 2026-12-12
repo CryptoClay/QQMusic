@@ -389,7 +389,8 @@ export const libraryCoverUrl = (albumId: number, size = 300, bust?: string | num
   withQuery(`/api/library/albums/${albumId}/cover`, { size, v: bust });
 
 /** Audio of a catalog track for `<audio src>`; the Hub picks the file on the first request if needed. */
-export const listenStreamUrl = (ref: string) => withQuery('/api/listen/stream', { ref, full: 1 });
+export const listenStreamUrl = (ref: string, light = false) =>
+  withQuery('/api/listen/stream', { ref, full: 1, q: light ? 'mobile' : undefined });
 export const listenPreviewUrl = (ref: string) => withQuery('/api/listen/preview', { ref });
 
 export const uploadCoverUrl = (uploadId: number) => `/api/uploads/${uploadId}/cover`;

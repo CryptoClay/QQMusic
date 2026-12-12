@@ -14,6 +14,7 @@ import { listeningAccount, newEventId, newLaunch, playEvent, routeContext, type 
 import { attachEffects, effectsReady, fadeLevel, releaseEffects, resumeEffects, usesNativeAudio } from './audioEffects';
 import { claimBackgroundAudio, installBackgroundAudio, recordBackgroundAudio, releaseBackgroundAudio } from './backgroundAudio';
 import { musicSettings } from './music';
+import { wantsLightAudio } from './streamQuality';
 
 /** Listening to catalog tracks before downloading them, in the page itself (one `<audio>`): the Hub picks the
  * file a download would take and streams it (GET /api/listen). Works in a plain browser too. Inside the Android
@@ -541,6 +542,8 @@ function stopFailedStream(a: HTMLAudioElement, message: string) {
   a.removeAttribute('src');
   a.load();
 }
+let lightStream = false;
+
 function reopenStream(a: HTMLAudioElement) {
   if (audio !== a || !state.track) return;
   pendingSeek = Math.max(0, state.position);
@@ -550,7 +553,7 @@ function reopenStream(a: HTMLAudioElement) {
     if (startupBegan === undefined) beginStartup();
     startupBufferedEnd = 0;
   }
-  a.src = listenStreamUrl(state.track.ref) + '&retry=' + Date.now();
+  a.src = listenStreamUrl(state.track.ref, lightStream) + '&retry=' + Date.now();
   lastAudioProgress = Date.now();
   set({ phase: 'loading', error: null });
   armWaveStart(a);
@@ -674,7 +677,8 @@ function start(queue: readonly ListenTrack[], index: number, position = 0, autop
   pendingSeek = position;
   beginPlaybackDiagnostic(track.nd_song_id || track.ref.startsWith('nd:') ? 'library' : 'unknown');
   set({ track, queue, index, context: listContext, phase: autoplay ? 'resolving' : 'paused', info: null, error: null, position, duration: track.duration_s ?? 0 });
-  a.src = listenStreamUrl(track.ref);
+  lightStream = wantsLightAudio(a);
+  a.src = listenStreamUrl(track.ref, lightStream);
   if (autoplay) {
     beginStartup();
     armWaveStart(a);

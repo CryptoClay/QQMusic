@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from '../api/client';
-import { setDisliked, useDisliked, type DislikeTarget } from '../lib/dislikes';
+import { setPlaybackDislike, useDisliked, type DislikeTarget } from '../lib/dislikes';
 import { STANDALONE } from '../lib/embedded';
-import { addToQueue, next, playNext, playPreview, stopListening, useListen, usePreview, type ListenTrack } from '../lib/listen';
+import { addToQueue, playNext, playPreview, useListen, usePreview, type ListenTrack } from '../lib/listen';
 import { canPlayAll } from '../lib/player';
 import { enc, navigate } from '../lib/router';
 import { attempt } from '../lib/ui';
@@ -98,9 +98,7 @@ function TrackMenu({ track, extra, inPlayer, onClose }: { track: MenuTrack; extr
 
   const toggle = (t: DislikeTarget, on: boolean) => {
     onClose();
-    void setDisliked(t, !on).then((ok) => {
-      if (ok && !on && playing && !next()) stopListening();
-    });
+    void setPlaybackDislike(t, !on, track.ref);
   };
 
   const communityRef=track.nd_song_id?`nd:${track.nd_song_id}`:track.ref;
@@ -124,6 +122,17 @@ function TrackMenu({ track, extra, inPlayer, onClose }: { track: MenuTrack; extr
     <Sheet open onClose={onClose} title={`${track.artist} — ${track.title}`}>
       <div className="-mx-4 -my-3 flex flex-col py-1">
         {(track.ref || track.nd_song_id) && <MenuItem icon="note" label="Текст, версия и заметки" onClick={()=>go(`/track/${enc(track.ref??`nd:${track.nd_song_id}`)}?title=${enc(track.title)}&artist=${enc(track.artist)}`)}/>}
+        {canWave() && trackWave && (
+          <MenuItem
+            icon="wave"
+            label="Моя волна по треку"
+            hint="Бесконечный поток похожего, начиная с этого трека"
+            onClick={() => {
+              onClose();
+              void startWave(trackWave, inPlayer ? 'player' : trackWave.ref?.startsWith('file:') ? 'search_file' : 'track_menu');
+            }}
+          />
+        )}
         {track.ref?.startsWith('dz:') && (
           <MenuItem icon={previewing ? 'pause' : 'play'} label={previewing ? 'Остановить превью' : 'Послушать превью · 30 сек'} hint="Отдельно от очереди воспроизведения" onClick={() => { playPreview(track.ref as string); onClose(); }} />
         )}
@@ -173,17 +182,6 @@ function TrackMenu({ track, extra, inPlayer, onClose }: { track: MenuTrack; extr
         ))}
         {albumTo && <MenuItem icon="disc" label="Перейти к альбому" onClick={() => go(albumTo)} />}
         {artistTo && <MenuItem icon="user" label="Перейти к исполнителю" hint={track.artist} onClick={() => go(artistTo)} />}
-        {canWave() && trackWave && (
-          <MenuItem
-            icon="wave"
-            label="Волна по треку"
-            hint="Бесконечный поток похожего, начиная с этого трека"
-            onClick={() => {
-              onClose();
-              void startWave(trackWave, inPlayer ? 'player' : trackWave.ref?.startsWith('file:') ? 'search_file' : 'track_menu');
-            }}
-          />
-        )}
         {canWave() && artistWave && (
           <MenuItem
             icon="wave"
