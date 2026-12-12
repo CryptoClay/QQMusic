@@ -133,6 +133,7 @@ class Choice:
     checking: asyncio.Task | None = None  # the check after the first listen
     transient: bool = False  # picked while a source failed: not remembered, soon looked at again
     at: float = field(default_factory=time.monotonic)
+    rejected: set[tuple[str, str]] = field(default_factory=set)
 
     def fresh(self) -> bool:
         return time.monotonic() - self.at < (TRANSIENT_TTL_S if self.transient else MEM_TTL_S)
@@ -237,7 +238,8 @@ async def choose(ref: str, *, background: bool = False, stale: Choice | None = N
     job = _inflight.get(ref)
     if job is None:
         prio = Priority(background)
-        coro = _resolve(ref, probe=background or stale is not None, remembered=stale is None, full_only=full_only)
+        coro = _resolve(ref, probe=background or stale is not None, remembered=stale is None, full_only=full_only,
+                        excluded=frozenset(stale.rejected) if stale is not None and stale.rejected else frozenset())
         job = _Job(asyncio.create_task(coro, context=priority_context(prio)), prio)
         _inflight[ref] = job
 
@@ -273,52 +275,65 @@ async def open_media(selected: str | Choice, range_header: str | None, *, ahead:
     c = await choose(selected, background=ahead, full_only=full_only) if isinstance(selected, str) else selected
     ref = c.ref
     lite = quality == MOBILE
-    for retry in (False, True):
-        if c.kind == "library":
-            assert c.path is not None
-            media = Media(c, path=c.path, media_type=local_media_type(c.path))
-            return await _lighten(c, media, c.path, _library_ident(c.path), ahead) if lite else media
-        if _downloads_only(c):
-            await _predownload(c)
-            _heard(c)
-            assert c.local is not None
-            media = Media(c, path=c.local, media_type=local_media_type(c.local))
-            return await _lighten(c, media, c.local, _file_ident(c), ahead) if lite else media
-        if c.kind != "full":
-            break
-        known = await light.cached(_file_ident(c)) if lite else None
-        if known is not None and known[0] is not None:  # the light copy is on disk: no need for the file at all
-            _heard(c)
-            return _variant(c, known)
-        cp = _server_copy(c, background=ahead)
-        await cp.until(lambda cp=cp: cp.size is not None or cp.settled())
-        if isinstance(cp.failed, _DownloadRequired) and not cp.have:
-            # No upstream bytes reached the player, so it is safe to switch containers.
-            # fetch() can recover the same video with web_safari/HLS and extract its audio.
-            await _predownload(c)
-            _heard(c)
-            assert c.local is not None
-            media = Media(c, path=c.local, media_type=local_media_type(c.local))
-            return await _lighten(c, media, c.local, _file_ident(c), ahead) if lite else media
-        if cp.failed is None or cp.have:
-            _heard(c)
-            variant = known[1] if known else light.PENDING
-            if lite and known is None:
-                media, variant = await _lighten_copy(c, cp, ahead)
-                if media is not None:
-                    return media
-            if media := await _from_copy(c, cp, range_header, foreground=not ahead):
-                return replace(media, variant=variant) if lite else media
-            break
-        if retry:
-            raise cp.failed
+    media = await _open_media_choice(c, range_header, ahead=ahead, lite=lite)
+    if isinstance(media, ListenError) and c.kind == "full" and c.candidate:
+        # Source preparation failed before audio was sent. Keep seek errors on the current file.
+        _reject(c, c.candidate)
         c = await choose(ref, background=ahead, stale=c, full_only=full_only)
+        media = await _open_media_choice(c, range_header, ahead=ahead, lite=lite)
+    if isinstance(media, ListenError):
+        raise media
+    if media is not None:
+        return media
     resp, src = await open_stream(c, range_header)
     _heard(c)
     media = _upstream_media(c, resp, src)
     if lite:
         media.variant = light.ORIGINAL if c.kind == "preview" else light.PENDING
     return media
+
+
+def _reject(choice: Choice, candidate: Candidate) -> None:
+    choice.rejected.add((candidate.provider, candidate.provider_id))
+
+
+async def _open_media_choice(c: Choice, range_header: str | None, *, ahead: bool, lite: bool) -> Media | ListenError | None:
+    if c.kind == "library":
+        assert c.path is not None
+        media = Media(c, path=c.path, media_type=local_media_type(c.path))
+        return await _lighten(c, media, c.path, _library_ident(c.path), ahead) if lite else media
+    if c.kind == "full":
+        if _downloads_only(c):
+            return await _local_audio(c, ahead=ahead, lite=lite)
+        known = await light.cached(_file_ident(c)) if lite else None
+        if known is not None and known[0] is not None:
+            _heard(c)
+            return _variant(c, known)
+        cp = _server_copy(c, background=ahead)
+        await cp.until(lambda cp=cp: cp.size is not None or cp.settled())
+        if cp.failed and not cp.have:
+            if isinstance(cp.failed, _DownloadRequired):
+                return await _local_audio(c, ahead=ahead, lite=lite)
+            return cp.failed
+        _heard(c)
+        variant = known[1] if known else light.PENDING
+        if lite and known is None:
+            media, variant = await _lighten_copy(c, cp, ahead)
+            if media is not None:
+                return media
+        if media := await _from_copy(c, cp, range_header, foreground=not ahead):
+            return replace(media, variant=variant) if lite else media
+    return None
+
+
+async def _local_audio(c: Choice, *, ahead: bool, lite: bool) -> Media | ListenError:
+    try:
+        path = await _predownload(c)
+    except ListenError as error:
+        return error
+    _heard(c)
+    media = Media(c, path=path, media_type=local_media_type(path))
+    return await _lighten(c, media, path, _file_ident(c), ahead) if lite else media
 
 
 def _library_ident(path: Path) -> str:
@@ -514,6 +529,8 @@ async def open_stream(choice: Choice, range_header: str | None) -> tuple[httpx.R
             if choice.kind != "full" or not choice.alternates:
                 raise ListenError(502, f"Источник не отдаёт файл ({last})")
             log.info("listen %s: %s does not open (%s), next file", choice.ref, cand.page_url if cand else "", last)
+            if cand:
+                _reject(choice, cand)
             choice.candidate = choice.alternates.pop(0)
             choice.source = None
             choice.verified = choice.candidate.enriched
@@ -645,7 +662,8 @@ def _spawn(coro: Coroutine[Any, Any, Any], *, background: bool = False, prio: Pr
 # --- resolution ------------------------------------------------------------------------------------------------
 
 
-async def _resolve(ref: str, *, probe: bool, remembered: bool, full_only: bool = False) -> Choice:
+async def _resolve(ref: str, *, probe: bool, remembered: bool, full_only: bool = False,
+                   excluded: frozenset[tuple[str, str]] = frozenset()) -> Choice:
     """`probe`: sources one by one, each pick opened before it is taken (background, or a pick that failed);
     otherwise all sources at once and nothing opened (the stream opens it). `remembered`: a remembered pick
     may be used."""
@@ -669,7 +687,7 @@ async def _resolve(ref: str, *, probe: bool, remembered: bool, full_only: bool =
     if choice is None:
         if not remembered:
             await cache_delete(_key(ref))
-        choice = await (_resolve_deezer(ref, id_, probe, full_only=full_only) if src == "dz" else _resolve_hitmoz(ref, id_, probe))
+        choice = await (_resolve_deezer(ref, id_, probe, full_only=full_only, excluded=excluded) if src == "dz" else _resolve_hitmoz(ref, id_, probe))
         how = "probed" if probe else "searched"
         if full_only and choice.kind == "preview":
             raise ListenError(503, "Полная версия пока недоступна. Повторите позже или выберите другой источник.")
@@ -718,7 +736,8 @@ async def _resolve_song(ref: str, song_id: str) -> Choice:
     return choice
 
 
-async def _resolve_deezer(ref: str, id_: str, probe: bool, *, full_only: bool = False) -> Choice:
+async def _resolve_deezer(ref: str, id_: str, probe: bool, *, full_only: bool = False,
+                          excluded: frozenset[tuple[str, str]] = frozenset()) -> Choice:
     # An indexed track with an exact catalog ID can play even if the catalog is offline.
     async with session_scope() as s:
         rows = (await s.execute(select(Track).where(
@@ -761,7 +780,7 @@ async def _resolve_deezer(ref: str, id_: str, probe: bool, *, full_only: bool = 
     trouble: list[str] = []  # sources that failed, files that didn't open: "not found" may not be true
     if probe:
         for p in providers:
-            if cands := await _search(ref, p, pq, trouble):
+            if cands := await _search(ref, p, pq, trouble, excluded=excluded):
                 choice = full(cands)
                 if await _opens_bounded(choice):
                     return choice
@@ -774,7 +793,7 @@ async def _resolve_deezer(ref: str, id_: str, probe: bool, *, full_only: bool = 
     for p in svc.provider_order(pq, for_download=True):
         if p.name in regular:
             continue
-        if cands := await _search(ref, p, pq, trouble, timeout_s=FALLBACK_TIMEOUT_S):
+        if cands := await _search(ref, p, pq, trouble, timeout_s=FALLBACK_TIMEOUT_S, excluded=excluded):
             choice = full(cands)
             if not probe or await _opens_bounded(choice):
                 return choice
@@ -807,7 +826,8 @@ async def _opens_bounded(choice: Choice) -> bool:
         return False
 
 
-async def _search(ref: str, p, pq: TrackQuery, trouble: list[str], *, timeout_s: float | None = None) -> list[Candidate]:
+async def _search(ref: str, p, pq: TrackQuery, trouble: list[str], *, timeout_s: float | None = None,
+                  excluded: frozenset[tuple[str, str]] = frozenset()) -> list[Candidate]:
     try:
         cands, err = await asyncio.wait_for(search_provider(p, pq, 0, limit=SEARCH_LIMIT, enrich_top_n=0),
                                           SEARCH_TIMEOUT_S if timeout_s is None else timeout_s)
@@ -816,7 +836,7 @@ async def _search(ref: str, p, pq: TrackQuery, trouble: list[str], *, timeout_s:
     if err:
         log.info("listen %s: %s", ref, err)
         trouble.append(err)
-    return cands[:MAX_TRIES_PER_PROVIDER]
+    return [c for c in cands if (c.provider, c.provider_id) not in excluded][:MAX_TRIES_PER_PROVIDER]
 
 
 async def _search_all(ref: str, providers: list, pq: TrackQuery, trouble: list[str]) -> list[Candidate]:

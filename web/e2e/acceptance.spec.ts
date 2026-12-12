@@ -242,6 +242,19 @@ test('a large favorites collection keeps bounded DOM rows and the full playback 
   await expect(queue.locator('li[data-queue-index]')).toHaveCount(80);
   await queue.getByRole('button', {name:'Дальше', exact:true}).click();
   await expect(queue.getByText('Избранное №0081', {exact:true})).toBeVisible();
+  if (testInfo.project.use.isMobile) {
+    await page.goto('/#/player');
+    const tools = page.getByRole('group', {name:'Дополнительные кнопки плеера'});
+    const shuffle = tools.getByRole('button', {name:'Перемешать', exact:true});
+    await expect(shuffle).toHaveAttribute('aria-pressed', 'false');
+    const cover = await page.locator('.player-art').boundingBox();
+    expect(cover).not.toBeNull();
+    expect(Math.abs(cover!.width - cover!.height)).toBeLessThan(1);
+    const controls = await tools.boundingBox();
+    expect(controls!.y).toBeGreaterThan(page.viewportSize()!.height * 0.78);
+    await shuffle.click();
+    await expect(tools.getByRole('button', {name:'Перемешивание включено'})).toHaveAttribute('aria-pressed', 'true');
+  }
   expect(errors).toEqual([]);
 });
 

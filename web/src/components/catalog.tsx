@@ -6,6 +6,7 @@ import { canPlay, canPlayAll, playSongs, playTracks } from '../lib/player';
 import { STANDALONE } from '../lib/embedded';
 import { Link, enc } from '../lib/router';
 import { Icon } from './Icon';
+import { toggleLike } from '../lib/stars';
 import { LikeButton } from './LikeButton';
 import { TrackMenuButton, type MenuExtra } from './TrackMenu';
 import { Cover, ExplicitBadge, IconButton, OwnedBadge, Spinner, cx } from './ui';
@@ -100,6 +101,8 @@ export function TrackRow({
   onPlay,
   queue,
   menuExtra,
+  context,
+  compact = false,
   edition,
 }: {
   track: TrackOut & { nd_album_id?: string | null; nd_artist_id?: string | null };
@@ -113,6 +116,8 @@ export function TrackRow({
   queue?: readonly TrackOut[];
   /** More actions of the row's ⋯ menu (a playlist's «Убрать из плейлиста»). */
   menuExtra?: MenuExtra[];
+  context?: string;
+  compact?: boolean;
   edition?: string;
 }) {
   const [busy, setBusy] = useState(false);
@@ -132,7 +137,7 @@ export function TrackRow({
   const all = canPlayAll();
   const listenHere = all
     ? () => playTracks(queue?.includes(track) ? queue : [track], track)
-    : () => listen(listenTrack(track), queue?.map(listenTrack));
+    : () => listen(listenTrack(track), queue?.map(listenTrack), context);
   const songId = track.owned && canPlay() ? track.nd_song_id : null;
   // owned: the app's player; in a browser there is none, so the page plays the library file
   const play = all ? listenHere : songId ? (onPlay ?? (() => playSongs([songId]))) : track.owned && !canPlay() ? listenHere : undefined;
@@ -142,10 +147,10 @@ export function TrackRow({
   const body = (
     <>
       {number !== undefined || showCover ? (
-        <span className={cx('relative flex h-12 shrink-0 items-center justify-center', number !== undefined ? 'w-7' : 'w-12')}>
+        <span className={cx('relative flex h-12 shrink-0 items-center justify-center', number !== undefined ? 'w-7' : compact ? 'h-10 w-10' : 'w-12')}>
           {number !== undefined ? (
             <span className={cx('text-sm tabular-nums text-dim', rowPlays && 'group-hover/track:opacity-0 group-focus-within/track:opacity-0', rowPlays && current && 'opacity-0')}>{number}</span>
-          ) : <Cover src={track.cover_small_url || track.cover_url} fallbacks={[track.cover_url]} size={48} alt="" />}
+          ) : <Cover src={track.cover_small_url || track.cover_url} fallbacks={[track.cover_url]} size={compact ? 40 : 48} alt="" />}
           {rowPlays && (
             <span aria-hidden="true" className={cx(
               'pointer-events-none absolute inset-0 flex items-center justify-center rounded-md transition-opacity group-hover/track:opacity-100 group-focus-within/track:opacity-100',
@@ -158,19 +163,19 @@ export function TrackRow({
         </span>
       ) : null}
       <div className="min-w-0 flex-1">
-        <div className={cx('truncate text-[15px]', track.owned || current ? 'text-accent' : 'text-fg')}>{track.title}</div>
+        <div className={cx(compact ? 'line-clamp-2 wrap-anywhere text-sm font-semibold leading-tight' : 'truncate text-[15px]', current || (track.owned && !compact) ? 'text-accent' : 'text-fg')}>{track.title}</div>
         <div className="flex items-center gap-1.5 text-[13px] text-muted">
           {track.explicit && <ExplicitBadge />}
           <span className="truncate">{sub}</span>
         </div>
         {edition && <span className="block text-xs text-dim">{edition}</span>}
       </div>
-      <span className="shrink-0 text-xs tabular-nums text-dim">{fmtDuration(track.duration_s)}</span>
+      {!compact && <span className="shrink-0 text-xs tabular-nums text-dim">{fmtDuration(track.duration_s)}</span>}
     </>
   );
   const rowClass = cx('flex min-w-0 flex-1 items-center gap-3 py-2 text-left', rowPlays && 'cursor-pointer');
   return (
-    <div data-reveal ref={rowRef} className={cx('flex min-h-16 items-center gap-3 pl-4 pr-1', rowPlays && 'group/track transition-colors hover:bg-fg/5 focus-within:bg-fg/5')}>
+    <div data-reveal ref={rowRef} className={cx(compact ? 'flex min-h-14 items-center gap-2 rounded-xl pl-3 pr-1' : 'flex min-h-16 items-center gap-3 pl-4 pr-1', current && compact && 'bg-white/[.07]', rowPlays && 'group/track transition-colors hover:bg-fg/5 focus-within:bg-fg/5')}>
       {!track.owned ? (
         <button type="button" onClick={listenHere} onPointerDown={() => touchTrack(track.ref)} className={rowClass} aria-label={rowPlays ? playLabel : `Послушать «${track.title}»`}>
           {body}
@@ -187,8 +192,8 @@ export function TrackRow({
         <div className={rowClass}>{body}</div>
       )}
       <div className="-ml-2 flex shrink-0 items-center">
-        <LikeButton songId={track.owned ? track.nd_song_id : null} refId={track.ref} pending={track.star_pending} title={track.title} data={{ ...track }} className="w-10" />
-        {track.owned ? (
+        {!compact && <LikeButton songId={track.owned ? track.nd_song_id : null} refId={track.ref} pending={track.star_pending} title={track.title} data={{ ...track }} className="w-10" />}
+        {!compact && (track.owned ? (
           // a plain browser: the row itself plays it, a second ▷ would only take the title's room
           STANDALONE && !(link && track.album_ref) && play ? null : <TrackStatus owned downloading={false} onDownload={download} onPlay={play} />
         ) : (
@@ -196,7 +201,7 @@ export function TrackRow({
             <ListenButton track={track} onListen={listenHere} />
             <TrackStatus owned={dl === 'done'} downloading={track.downloading || dl === 'queued'} onDownload={download} busy={busy} />
           </>
-        )}
+        ))}
         <TrackMenuButton
           track={{
             title: track.title,
@@ -209,8 +214,15 @@ export function TrackRow({
             nd_artist_id: track.nd_artist_id,
             listen: listenTrack(track),
           }}
-          extra={menuExtra}
-          className="-ml-1 w-8"
+          extra={compact ? [
+            ...(track.owned || dl === 'done' || track.downloading || dl === 'queued' ? [] :
+              [{ icon: 'download' as const, label: 'Скачать трек', onClick: () => void download() }]),
+            { icon: 'heart', label: 'Убрать из понравившихся', onClick: () => void toggleLike({
+              targetType: 'track', songId: track.owned ? track.nd_song_id : null, ref: track.ref, data: { ...track },
+            }) },
+            ...(menuExtra ?? []),
+          ] : menuExtra}
+          className={compact ? 'w-11' : '-ml-1 w-8'}
         />
       </div>
     </div>

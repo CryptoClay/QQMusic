@@ -5,7 +5,7 @@ import { Icon } from '../components/Icon';
 import { LikeButton } from '../components/LikeButton';
 import { MusicTrack } from '../components/MusicTrack';
 import { PlayerQueue } from '../components/PlayerQueue';
-import { RepeatButton, SeekBar, Transport, VolumeControl } from '../components/PlayerControls';
+import { RepeatButton, SeekBar, ShuffleButton, Transport, VolumeControl } from '../components/PlayerControls';
 import { TrackMenuButton } from '../components/TrackMenu';
 import { usePreparation } from '../components/Preparation';
 import { Button, Cover, Empty, IconButton, cx } from '../components/ui';
@@ -218,38 +218,6 @@ export function PlayerPage() {
             </Button>
             {canSkip && <Button small onClick={next}>Следующий</Button>}
           </div>}
-          <div className="player-views" role="group" aria-label="Дополнительные кнопки плеера">
-            <RepeatButton large />
-            <IconButton icon="sliders" size={21} label="Качество звука" onClick={() => openPlayerTool('quality')} />
-            <IconButton icon="lyrics" label="Текст песни" aria-pressed={view === 'lyrics'} onClick={() => togglePanel('lyrics')} />
-          </div>
-          <div className="player-utilities">
-            <div className="flex items-center gap-1">
-              {owned || downloaded ? (
-                <span className="flex items-center gap-1.5 text-xs text-muted">
-                  <Icon name="check" size={15} />
-                  {downloaded && downloaded !== 'done' ? 'В загрузках' : 'В библиотеке'}
-                </span>
-              ) : (
-                <Button small variant="ghost" icon="download" busy={busy} onClick={() => void download()}>
-                  Скачать
-                </Button>
-              )}
-            </div>
-            {desktop && (
-              <div className="w-36">
-                <VolumeControl />
-              </div>
-            )}
-            <div className="flex items-center gap-1">
-              <Link to="/liked" title="Понравившиеся" aria-label="Понравившиеся" className="player-tool-link">
-                <Icon name="heart" size={18} />
-              </Link>
-              <SleepButton />
-              <DeviceButton />
-            </div>
-          </div>
-          {!waiting && phase !== 'error' && sourceLabel && <p className="player-source text-xs text-muted">{sourceLabel}</p>}
           {track.rec && (
             <div className="mt-3 flex items-center gap-1 rounded-xl bg-white/5 py-1 pl-3 pr-1">
               <Icon name="sparkle" size={16} className="shrink-0 text-accent" />
@@ -258,6 +226,41 @@ export function PlayerPage() {
               <IconButton icon="minus" label="Не рекомендовать здесь" onClick={() => void hideRec(track)} size={17} />
             </div>
           )}
+          <footer className="player-footer">
+            <div className="player-views" role="group" aria-label="Дополнительные кнопки плеера">
+              <RepeatButton large />
+              <IconButton icon="sliders" size={21} label="Качество звука" onClick={() => openPlayerTool('quality')} />
+              <IconButton icon="lyrics" label="Текст песни" aria-pressed={view === 'lyrics'} onClick={() => togglePanel('lyrics')} />
+              {!desktop && context === 'liked' && <ShuffleButton large />}
+            </div>
+            <div className="player-utilities">
+              <div className="flex items-center gap-1">
+                {owned || downloaded ? (
+                  <span className="flex items-center gap-1.5 text-xs text-muted">
+                    <Icon name="check" size={15} />
+                    {downloaded && downloaded !== 'done' ? 'В загрузках' : 'В библиотеке'}
+                  </span>
+                ) : (
+                  <Button small variant="ghost" icon="download" busy={busy} onClick={() => void download()}>
+                    Скачать
+                  </Button>
+                )}
+              </div>
+              {desktop && (
+                <div className="w-36">
+                  <VolumeControl />
+                </div>
+              )}
+              <div className="flex items-center gap-1">
+                <Link to="/liked" title="Понравившиеся" aria-label="Понравившиеся" className="player-tool-link">
+                  <Icon name="heart" size={18} />
+                </Link>
+                <SleepButton />
+                <DeviceButton />
+              </div>
+            </div>
+            {!waiting && phase !== 'error' && sourceLabel && <p className="player-source text-xs text-muted">{sourceLabel}</p>}
+          </footer>
         </section>
         {view !== 'art' && (
           <aside key={view} className="player-panel" aria-label={view === 'queue' ? 'Список воспроизведения' : 'Текст текущего трека'}>

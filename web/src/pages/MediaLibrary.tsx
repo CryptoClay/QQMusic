@@ -8,6 +8,7 @@ import { MusicProfile } from '../components/MusicProfile';
 import { Button, Cover, Empty, ErrorState, IconButton, PageHeader, SectionTitle, SkeletonRows, Spinner, cx } from '../components/ui';
 import { fmtLength, parseTime, tracksWord } from '../lib/format';
 import { useQuery } from '../lib/insights';
+import { useDesktop } from '../lib/desktop';
 import { useHubEvent } from '../lib/events';
 import { useAsync, useRememberScrollX } from '../lib/hooks';
 import { Link, enc, navigate } from '../lib/router';
@@ -100,16 +101,18 @@ export function ListActions({ tracks, context, children }: { tracks: readonly Nd
   );
 }
 
-function SongList({ tracks, queue = tracks, extra }: {
+function SongList({ tracks, queue = tracks, extra, context, compact = false }: {
   tracks: readonly NdSongOut[];
   queue?: readonly NdSongOut[];
+  context?: string;
+  compact?: boolean;
   extra?: (t: NdSongOut, i: number) => Parameters<typeof TrackRow>[0]['menuExtra'];
 }) {
   return (
-    <ul>
+    <ul className={compact ? 'mx-2' : undefined}>
       {tracks.map((t, i) => (
         <li key={`${t.ref}:${i}`}>
-          <TrackRow track={t} queue={queue} link={false} showAlbum menuExtra={extra?.(t, i)} />
+          <TrackRow track={t} queue={queue} link={false} showAlbum={!compact} context={context} compact={compact} menuExtra={extra?.(t, i)} />
         </li>
       ))}
     </ul>
@@ -134,6 +137,7 @@ function Hero({ cover, round, title, sub, right }: { cover?: string | null; roun
 const LIKED_PAGE_SIZE = 50;
 
 export function LikedPage() {
+  const desktop = useDesktop();
   const res = useAsync((s) => api.ndLiked(s), []);
   useSmartPage('liked', null);
   useHubEvent('library', () => res.reload(true));
@@ -199,7 +203,7 @@ export function LikedPage() {
   };
 
   return (
-    <div>
+    <div className="liked-page">
       <PageHeader title="Понравившиеся" back="/library" sub={res.data ? tracksWord(songs.length) : undefined} right={<IconButton icon="refresh" label="Обновить" onClick={() => res.reload(true)} />} />
       {res.loading ? (
         <SkeletonRows />
@@ -211,24 +215,33 @@ export function LikedPage() {
         <>
           <ListActions tracks={shown} context="liked" />
           {songs.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2 px-4 pb-3">
-              <input className="input min-w-0 flex-auto sm:w-auto" type="search" placeholder="Найти среди понравившихся" aria-label="Найти среди понравившихся" value={q}
-                onChange={(e) => setParams({ q: e.target.value, page: null })} />
-              <select className="input !w-auto max-w-full" aria-label="Сортировка понравившихся" value={sort}
-                onChange={(e) => setParams({ sort: e.target.value === 'recent' ? null : e.target.value, page: null })}>
-                <option value="recent">Сначала новые</option>
-                <option value="oldest">Сначала старые</option>
-                <option value="artist">По исполнителю</option>
-              </select>
-              <label className="flex min-h-11 items-center gap-2 px-1 text-sm">
-                <input type="checkbox" className="accent-accent" checked={downloadedOnly}
-                  onChange={(e) => setParams({ downloaded: e.target.checked ? '1' : null, page: null })} />
-                Только скачанные
+            <div className="liked-tools">
+              <label className="liked-search">
+                <Icon name="search" size={19} />
+                <input type="search" placeholder="Найти среди понравившихся" aria-label="Найти среди понравившихся" value={q}
+                  onChange={(e) => setParams({ q: e.target.value, page: null })} />
               </label>
+              <div className="liked-filters">
+                <label className="liked-sort">
+                  <select aria-label="Сортировка понравившихся" value={sort}
+                    onChange={(e) => setParams({ sort: e.target.value === 'recent' ? null : e.target.value, page: null })}>
+                    <option value="recent">Сначала новые</option>
+                    <option value="oldest">Сначала старые</option>
+                    <option value="artist">По исполнителю</option>
+                  </select>
+                  <Icon name="down" size={14} />
+                </label>
+                <label className="liked-downloaded">
+                  <input type="checkbox" className="absolute inset-0 h-full w-full cursor-pointer opacity-0" checked={downloadedOnly}
+                    onChange={(e) => setParams({ downloaded: e.target.checked ? '1' : null, page: null })} />
+                  <Icon name={downloadedOnly ? 'check' : 'download'} size={15} />
+                  Только скачанные
+                </label>
+              </div>
             </div>
           )}
           <div ref={listStart} tabIndex={-1} className="scroll-mt-20 focus:outline-none">
-            {shown.length ? <SongList tracks={shown.slice(start, start + LIKED_PAGE_SIZE)} queue={shown} /> :
+            {shown.length ? <SongList tracks={shown.slice(start, start + LIKED_PAGE_SIZE)} queue={shown} context="liked" compact={!desktop} /> :
               <Empty icon="search" title="Треки не найдены" />}
           </div>
           {pageCount > 1 && <nav aria-label="Страницы понравившихся" className="flex items-center justify-between gap-2 px-4 py-4">

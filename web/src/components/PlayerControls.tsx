@@ -49,9 +49,6 @@ export function Transport({ large = false, showRepeat = true, edgeActions }: {
   showRepeat?: boolean;
   edgeActions?: { first: ReactNode; last: ReactNode };
 }) {
-  const shuffle = useListen((s) => s.shuffle);
-  const smart = useListen((s) => s.smart);
-  const onWave = useListen((s) => s.context.startsWith('wave:'));
   const canNext = useListen((s) => hasNext(s) || (s.repeat === 'all' && !s.context.startsWith('wave:')));
   const canPrev = useListen(hasPrev);
   return (
@@ -60,15 +57,7 @@ export function Transport({ large = false, showRepeat = true, edgeActions }: {
       role="group"
       aria-label="Управление воспроизведением"
     >
-      {edgeActions ? edgeActions.first : <IconButton
-        icon={smart ? 'shuffleSmart' : 'shuffle'}
-        label={shuffle ? 'Перемешивание включено' : 'Перемешать'}
-        aria-pressed={shuffle}
-        disabled={onWave}
-        onClick={cycleShuffle}
-        size={large ? 22 : 17}
-        className={cx(large ? 'h-11 w-11' : 'h-8 w-8', shuffle && !onWave ? '!text-accent' : '!text-muted')}
-      />}
+      {edgeActions ? edgeActions.first : <ShuffleButton large={large} />}
       <IconButton
         icon="prev"
         label={canPrev ? 'Предыдущий трек' : 'Сначала'}
@@ -87,6 +76,23 @@ export function Transport({ large = false, showRepeat = true, edgeActions }: {
       />
       {edgeActions ? edgeActions.last : showRepeat ? <RepeatButton large={large} /> : <span aria-hidden="true" className="h-11 w-11 shrink-0" />}
     </div>
+  );
+}
+
+export function ShuffleButton({ large = false }: { large?: boolean }) {
+  const shuffle = useListen((s) => s.shuffle);
+  const smart = useListen((s) => s.smart);
+  const onWave = useListen((s) => s.context.startsWith('wave:'));
+  return (
+    <IconButton
+      icon={smart ? 'shuffleSmart' : 'shuffle'}
+      label={shuffle ? 'Перемешивание включено' : 'Перемешать'}
+      aria-pressed={shuffle}
+      disabled={onWave}
+      onClick={cycleShuffle}
+      size={large ? 22 : 17}
+      className={cx(large ? 'h-11 w-11' : 'h-8 w-8', shuffle && !onWave ? '!text-accent' : '!text-muted')}
+    />
   );
 }
 

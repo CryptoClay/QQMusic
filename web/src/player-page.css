@@ -146,6 +146,27 @@
 button.player-lyric-line:hover { color: #fff; }
 .player-lyric-line[aria-current='true'] { color: #fff4ec; box-shadow: inset 2px 0 var(--player-highlight); }
 
+.player-stage[data-wide='false'] {
+  display: flex;
+  flex-direction: column;
+}
+
+.player-stage[data-wide='false'] .player-header { flex: none; width: 100%; }
+.player-stage[data-wide='false'] .player-layout { width: 100%; }
+
+.player-stage[data-wide='false']:not([data-view='queue']) .player-layout {
+  flex: 1;
+  grid-template-rows: auto minmax(min-content, 1fr);
+}
+
+.player-stage[data-wide='false'] .player-core {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+}
+
+.player-stage[data-wide='false'] .player-footer { margin-top: auto; padding-top: 10px; }
+
 .player-stage[data-wide='false'][data-view='queue'] .player-core { display: none; }
 .player-stage[data-wide='false'][data-view='queue'] .player-panel {
   height: calc(100vh - 92px);

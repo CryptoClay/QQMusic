@@ -3,6 +3,7 @@
 @import './interface-motion.css';
 @import './profile-pages.css';
 @import './player-page.css';
+@import './liked-page.css';
 
 @theme {
   --color-bg: #0b0b0b;

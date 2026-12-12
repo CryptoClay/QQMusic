@@ -104,6 +104,38 @@ async def env(hub_env):
                 yield {"client": client, "hm": hm, "fm": fm, "mock": mock, "music": music, "app": app}
 
 
+async def test_listen_recovers_when_download_only_source_cannot_supply_the_track(env, monkeypatch):
+    from app.providers.base import ProviderUnavailable
+    from app.services import svc
+
+    client, primary, backup = env["client"], env["hm"], env["fm"]
+    title, artist = "Светлая полоса", "Noize MC"
+    svc.deezer.track = svc.deezer.track.model_copy(update={
+        "title": title, "artist": artist, "artists": [artist], "duration_s": 231, "isrc": None,
+    })
+    metadata = {"artist": artist, "duration_s": 231}
+    primary.streams = False
+    primary.cands = [cand("1", "", title=title).model_copy(update=metadata)]
+    backup.cands = [cand("1", "https://cdn.test/good.mp3", title=title, provider=backup.name)
+                    .model_copy(update=metadata)]
+    failed_downloads = []
+
+    async def unavailable(candidate, dest_dir, on_progress=None):
+        failed_downloads.append(candidate.provider_id)
+        raise ProviderUnavailable("Запись недоступна")
+
+    monkeypatch.setattr(primary, "fetch", unavailable)
+    selected = await client.get("/api/listen", params={"ref": "dz:100", "full": 1})
+    assert selected.status_code == 200, selected.text
+    assert selected.json()["provider"] == primary.name
+
+    response = await client.get(selected.json()["stream_url"], headers={"Range": "bytes=100-199"})
+    assert response.status_code == 206
+    assert response.content == AUDIO[100:200]
+    assert failed_downloads == ["1"]
+    assert (await client.get("/api/listen", params={"ref": "dz:100"})).json()["provider"] == backup.name
+
+
 async def test_listen_picks_the_ranked_file_and_streams_ranges(env):
     c, hm = env["client"], env["hm"]
     hm.cands = [
