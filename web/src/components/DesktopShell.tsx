@@ -66,9 +66,9 @@ function DesktopNavItem({ to, label, icon, active }: { to: string; label: string
 
 function DesktopTopbar({ me }: { me: MeOut }) {
   const { path } = useRoute();
-  return <header className="flex h-[96px] items-center justify-between gap-6 px-8">
-    <Link to="/search" className={cx('flex h-12 min-w-0 w-full max-w-[390px] items-center gap-3 rounded-xl border border-line bg-raised px-4 text-sm text-muted transition hover:border-[#8b5b3d] hover:text-fg', path === '/search' && 'invisible')}><Icon name="search" size={21} className="shrink-0" /><span className="truncate">Треки, исполнители, альбомы</span></Link>
-    <Link to="/profile" title="Мой профиль" aria-current={path === '/profile' ? 'page' : undefined} aria-label="Мой профиль" className="flex h-12 min-w-0 shrink-0 items-center gap-3 rounded-xl border border-line bg-raised px-3 text-sm text-muted transition hover:border-[#8b5b3d] hover:text-fg">
+  return <header className="relative z-20 flex h-[96px] items-center justify-between gap-6 px-8">
+    <Link to="/search" className={cx('flex h-12 min-w-0 w-full max-w-[390px] items-center gap-3 rounded-2xl border border-line bg-raised px-4 text-sm text-muted transition hover:border-[#8b5b3d] hover:text-fg', path === '/search' && 'invisible')}><Icon name="search" size={21} className="shrink-0" /><span className="truncate">Треки, исполнители, альбомы</span></Link>
+    <Link to="/profile" title="Мой профиль" aria-current={path === '/profile' ? 'page' : undefined} aria-label="Мой профиль" className="flex h-12 min-w-0 shrink-0 items-center gap-3 rounded-2xl border border-line bg-raised px-3 text-sm text-muted transition hover:border-[#8b5b3d] hover:text-fg">
       <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#95532e] font-semibold text-fg">{me.username.slice(0, 1).toUpperCase()}</span><span className="max-w-36 truncate">{me.username}</span><Icon name="chevron" size={17} />
     </Link>
   </header>;

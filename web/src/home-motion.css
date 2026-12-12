@@ -3,17 +3,6 @@
   position: relative;
   isolation: isolate;
 }
-.home-page::before {
-  content: '';
-  position: absolute;
-  z-index: -1;
-  inset: -24px 0 auto;
-  height: 650px;
-  pointer-events: none;
-  background:
-    radial-gradient(ellipse at 20% 15%, #ff93490a, transparent 55%),
-    radial-gradient(ellipse at 90% 45%, #ac75ff0b, transparent 55%);
-}
 .ambient-art {
   position: absolute;
   inset: 0;
@@ -281,6 +270,7 @@
   position: absolute;
   z-index: -1;
   inset: -3rem 0 -2rem;
+  border-radius: 24px;
   background:
     radial-gradient(ellipse at 62% 42%, #206d59a8 0%, transparent 52%),
     radial-gradient(ellipse at 19% 14%, #443360ab 0%, transparent 52%),
