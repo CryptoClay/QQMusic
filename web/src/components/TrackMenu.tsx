@@ -1,17 +1,18 @@
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
-import { api } from '../api/client';
+import { api, request, withRequestTimeout } from '../api/client';
 import { setPlaybackDislike, useDisliked, type DislikeTarget } from '../lib/dislikes';
 import { STANDALONE } from '../lib/embedded';
 import { addToQueue, playNext, playPreview, useListen, usePreview, type ListenTrack } from '../lib/listen';
 import { canPlayAll } from '../lib/player';
 import { enc, navigate } from '../lib/router';
-import { attempt } from '../lib/ui';
+import { copyText } from '../lib/share';
+import { attempt, toast } from '../lib/ui';
 import { artistSeed, canWave, startWave, trackSeed } from '../lib/wave';
 import { CommunityPicker } from './CommunityPicker';
 import { Icon, type IconName } from './Icon';
 import { PlaylistPicker, type PlaylistPick } from './pickers';
-import { IconButton, Sheet, cx } from './ui';
+import { Button, Field, IconButton, Sheet, cx } from './ui';
 
 export interface MenuTrack {
   title: string;
@@ -78,6 +79,8 @@ function TrackMenu({ track, extra, inPlayer, onClose }: { track: MenuTrack; extr
   const [communityPicking,setCommunityPicking]=useState(false);
   const [picking, setPicking] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const [linkToCopy, setLinkToCopy] = useState<string>();
   const trackWave = trackSeed(track);
   const artistWave = artistSeed(track);
   const target: DislikeTarget = { ref: track.ref, nd_song_id: track.nd_song_id, artist: track.artist, title: track.title };
@@ -102,6 +105,48 @@ function TrackMenu({ track, extra, inPlayer, onClose }: { track: MenuTrack; extr
   };
 
   const communityRef=track.nd_song_id?`nd:${track.nd_song_id}`:track.ref;
+  const shareRef = track.ref?.startsWith('dz:') || track.ref?.startsWith('hm:') ? track.ref : communityRef;
+  const canLink = !!shareRef && /^(nd|dz|hm):[A-Za-z0-9_.-]+$/.test(shareRef);
+  const copyLink = async (url: string) => {
+    if (await copyText(url)) {
+      onClose();
+      toast('Ссылка скопирована', 'success');
+    } else {
+      setLinkToCopy(url);
+    }
+  };
+  const share = async () => {
+    if (!shareRef || sharing) return;
+    const params = new URLSearchParams({ title: track.title, artist: track.artist });
+    const duration = track.listen?.duration_s;
+    if (duration) params.set('duration', String(duration));
+    let url = `/#/listen-track/${enc(shareRef)}?${params}`;
+    const localRef = track.nd_song_id ? `nd:${track.nd_song_id}` : shareRef.startsWith('nd:') ? shareRef : null;
+    setSharing(true);
+    try {
+      // Guest playback uses the existing revocable library share. Catalog links open the normal player.
+      if (localRef) {
+        const shared = await withRequestTimeout(5000, signal => request<{ url: string }>('POST', '/api/community/shares', {
+          json: { kind: 'track', id: localRef },
+          signal,
+        }));
+        url = shared.url;
+      }
+    } catch {
+      // The exact track link is still usable if a guest snapshot cannot be made.
+    } finally {
+      setSharing(false);
+    }
+    await copyLink(new URL(url, window.location.origin).href);
+  };
+  if (linkToCopy) return (
+    <Sheet open onClose={onClose} title="Ссылка на трек"
+      footer={<Button variant="primary" block onClick={() => void copyLink(linkToCopy)}>Скопировать ссылку</Button>}>
+      <Field label="Ссылка">
+        <input className="input" type="url" readOnly value={linkToCopy} onFocus={event => event.currentTarget.select()} />
+      </Field>
+    </Sheet>
+  );
   if(communityPicking&&communityRef)return <CommunityPicker song={{ref:communityRef,title:track.title,artist:track.artist,duration_s:track.listen?.duration_s}} onClose={onClose}/>;
   if (picking)
     return (
@@ -166,7 +211,7 @@ function TrackMenu({ track, extra, inPlayer, onClose }: { track: MenuTrack; extr
           />
         )}
         {communityRef&&/^(nd|dz|hm|mb):/.test(communityRef)&&<MenuItem icon="playlist" label="В совместный плейлист" onClick={()=>setCommunityPicking(true)}/>}
-        {(track.nd_song_id||track.ref?.startsWith('dz:'))&&<MenuItem icon="external" label="Поделиться треком" onClick={()=>go(`/shares?track=${enc(communityRef!)}&title=${enc(track.title)}`)}/>}
+        {canLink && <MenuItem icon="external" label={sharing ? 'Готовим ссылку…' : 'Поделиться треком'} onClick={() => void share()} />}
         <MenuItem icon="note" label="Попросить добавить музыку" onClick={()=>go(`/requests?artist=${enc(track.artist)}&title=${enc(track.title)}${track.ref&&/^(nd|dz|hm|mb):/.test(track.ref)?`&ref=${enc(track.ref)}`:''}`)}/>
         {communityRef && /^(nd|dz|hm|mb):/.test(communityRef) && (
           <MenuItem icon="note" label="Сообщить о треке"

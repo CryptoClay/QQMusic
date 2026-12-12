@@ -1,10 +1,35 @@
 import { useEffect, useRef, useState } from 'react';
 import { request } from '../api/client';
-import { Button, ErrorState, Loading, Notice } from '../components/ui';
+import { Button, Empty, ErrorState, Loading, Notice, PageHeader } from '../components/ui';
 import { fmtDeadline, fmtDuration } from '../lib/format';
 import { useAsync } from '../lib/hooks';
-import { getListenState, stopListening } from '../lib/listen';
+import { getListenState, listen, stopListening } from '../lib/listen';
+import { navigate } from '../lib/router';
 import { toastError } from '../lib/ui';
+
+export function LinkedTrackPage({ refId, title, artist, duration }: {
+  refId: string; title: string; artist: string; duration: string | null;
+}) {
+  if (!/^(nd|dz|hm):[A-Za-z0-9_.-]{1,160}$/.test(refId)) {
+    return <Empty icon="note" title="Ссылка на трек недоступна" />;
+  }
+  const track = {
+    ref: refId, title: title.trim().slice(0, 512) || 'Трек', artist: artist.trim().slice(0, 512),
+    nd_song_id: refId.startsWith('nd:') ? refId.slice(3) : undefined,
+    duration_s: Number(duration) > 0 && Number(duration) <= 86400 ? Number(duration) : undefined,
+  };
+  return (
+    <div className="mx-auto max-w-xl pb-8">
+      <PageHeader title={track.title} sub={[track.artist, track.duration_s && fmtDuration(track.duration_s)].filter(Boolean).join(' · ')} back="/home" />
+      <div className="px-4">
+        <Button icon="play" variant="primary" onClick={() => {
+          listen(track);
+          navigate('/player');
+        }}>Слушать</Button>
+      </div>
+    </div>
+  );
+}
 
 interface SharedTrack {
   uid: string;

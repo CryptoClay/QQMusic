@@ -44,7 +44,7 @@ import { NextcloudPage } from './pages/Nextcloud';
 import { LibraryHealthPage } from './pages/LibraryHealth';
 import { CommunityPage, RequestsPage, InboxPage, CommunityPlaylistsPage, CommunityPlaylistPage, PublishedPlaylistsPage, ResumePage, VersionsPage, LimitsPage, SharesPage } from './pages/Community';
 import { CommunitySync } from './lib/community';
-import { PublicSharePage } from './pages/PublicShare';
+import { PublicSharePage, LinkedTrackPage } from './pages/PublicShare';
 import { SourcesPage } from './pages/Sources';
 import { PlayerPage } from './pages/Player';
 import { PlaylistsPage } from './pages/Playlists';
@@ -106,6 +106,8 @@ const ROUTES: RouteDef[] = [
   ['/music-settings', 'more', () => <MusicSettingsPage />],
   ['/notes', 'library', () => <NotesPage />],
   ['/recap', 'more', () => <RecapPage />],
+  ['/listen-track/:ref', 'library', (p, r) => <LinkedTrackPage key={r.full} refId={p.ref}
+    title={r.query.get('title') ?? ''} artist={r.query.get('artist') ?? ''} duration={r.query.get('duration')} />],
   ['/track/:ref', 'library', (p,r) => <TrackDetailsPage key={p.ref} refId={p.ref} title={r.query.get('title')??''} artist={r.query.get('artist')??''} />],
   ['/nextcloud', 'library', () => <NextcloudPage />],
   ['/sources', 'more', () => <SourcesPage />],
@@ -244,7 +246,8 @@ function PrivateApp() {
   if (me === null) {
     return (
       <>
-        <LoginPage onLogin={setMe} />
+        <LoginPage onLogin={setMe}
+          trackTitle={route.path.startsWith('/listen-track/') ? route.query.get('title')?.slice(0, 512) : undefined} />
         <Overlays />
       </>
     );

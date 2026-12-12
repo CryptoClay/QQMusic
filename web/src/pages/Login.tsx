@@ -13,7 +13,7 @@ const SUBTITLE: Record<Mode, string> = {
   email: 'Новый аккаунт по почте',
 };
 
-export function LoginPage({ onLogin }: { onLogin: (me: MeOut) => void }) {
+export function LoginPage({ onLogin, trackTitle }: { onLogin: (me: MeOut) => void; trackTitle?: string }) {
   const [mode, setMode] = useState<Mode>('login');
   const [emailSignup, setEmailSignup] = useState(false);
   const [code, setCode] = useState('');
@@ -103,7 +103,8 @@ export function LoginPage({ onLogin }: { onLogin: (me: MeOut) => void }) {
         <div className="mb-8 flex flex-col items-center gap-3 text-center">
           <img src="/icons/icon.svg" alt="" width={80} height={80} className="rounded-2xl shadow-lg" />
           <h1 className="text-3xl font-bold">QQMusic</h1>
-          <p className="text-sm text-muted">{SUBTITLE[mode]}</p>
+          <p className="break-words text-sm text-muted">{mode === 'login' && trackTitle
+            ? `Войдите, чтобы послушать «${trackTitle}»` : SUBTITLE[mode]}</p>
         </div>
         <form onSubmit={submit} className="space-y-4">
           {mode === 'register' && (

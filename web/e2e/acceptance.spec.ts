@@ -584,3 +584,69 @@ test('an audio upload shows its effective tags before importing', async ({page})
   await review.getByRole('button', {name:'Импортировать 1 трек', exact:true}).click();
   await expect(page.getByRole('heading', {name:'Тестовый альбом', exact:true}).first()).toBeVisible();
 });
+
+
+test('sharing a library track copies a guest link without navigating away', async ({page, browser}, testInfo) => {
+  await page.addInitScript(() => {
+    document.execCommand = command => {
+      if (command !== 'copy') return false;
+      (window as any).__copiedTrackLink = (document.activeElement as HTMLTextAreaElement).value;
+      return true;
+    };
+  });
+  await login(page);
+  await playlist(page);
+  const original = page.url();
+  await page.getByRole('button', {name:/^Ещё: /}).first().click();
+  await page.getByRole('button', {name:'Поделиться треком', exact:true}).click();
+  await expect(page.getByText('Ссылка скопирована', {exact:true})).toBeVisible();
+  expect(page.url()).toBe(original);
+  const link = await page.evaluate(() => (window as any).__copiedTrackLink as string);
+  expect(link).toMatch(/\/#\/s\/[A-Za-z0-9_-]+$/);
+  const guest = await browser.newContext({baseURL: testInfo.project.use.baseURL, viewport: page.viewportSize()});
+  try {
+    const shared = await guest.newPage();
+    await shared.goto(link);
+    await expect(shared.getByRole('button', {name:'Слушать', exact:true})).toBeEnabled();
+  } finally {
+    await guest.close();
+  }
+});
+
+test('a catalog track link opens the selected recording after sign-in', async ({page, browser}, testInfo) => {
+  await page.addInitScript(() => {
+    document.execCommand = command => {
+      if (command !== 'copy') return false;
+      (window as any).__copiedTrackLink = (document.activeElement as HTMLTextAreaElement).value;
+      return true;
+    };
+  });
+  await page.setExtraHTTPHeaders({'x-qqmusic-fixture':'large-favorites','x-qqmusic-filter-fixture':'1'});
+  await login(page);
+  await page.goto('/#/liked');
+  await page.getByRole('searchbox', {name:'Найти среди понравившихся'}).fill('1458');
+  await page.getByRole('button', {name:'Ещё: «Избранное №1458»', exact:true}).click();
+  await page.getByRole('button', {name:'Поделиться треком', exact:true}).click();
+  await expect(page.getByText('Ссылка скопирована', {exact:true})).toBeVisible();
+  const link = await page.evaluate(() => (window as any).__copiedTrackLink as string);
+  expect(link).toContain('/#/listen-track/dz%3A1458?');
+  const context = await browser.newContext({baseURL: testInfo.project.use.baseURL, viewport: page.viewportSize()});
+  try {
+    const shared = await context.newPage();
+    await shared.route('**/api/listen?ref=dz%3A1458&full=1', request => request.fulfill({ json: {
+      ref:'dz:1458', kind:'full', title:'Избранное №1458', artist:'Альфа', duration_s:200,
+    }}));
+    await shared.goto(link);
+    await expect(shared.getByText('Войдите, чтобы послушать «Избранное №1458»')).toBeVisible();
+    await shared.getByRole('textbox', {name:'Имя или почта'}).fill('listener');
+    await shared.getByRole('textbox', {name:'Пароль', exact:true}).fill('test');
+    await shared.getByRole('button', {name:'Войти', exact:true}).click();
+    await expect(shared.getByRole('heading', {name:'Избранное №1458', exact:true})).toBeVisible();
+    const stream = shared.waitForRequest(r => new URL(r.url()).pathname === '/api/listen/stream'
+      && new URL(r.url()).searchParams.get('ref') === 'dz:1458');
+    await shared.getByRole('button', {name:'Слушать', exact:true}).click();
+    await stream;
+  } finally {
+    await context.close();
+  }
+});
