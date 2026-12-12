@@ -21,6 +21,7 @@ import { Link, enc, goBack, navigate, useRoute } from '../lib/router';
 import { addRec, hideRec } from '../lib/smartShuffle';
 
 type PlayerView = 'art' | 'queue' | 'lyrics';
+const LYRICS_IDLE_MS = 3200;
 
 export function PlayerPage() {
   const track = useListen((s) => s.track);
@@ -51,6 +52,26 @@ export function PlayerPage() {
   const view = viewOverride?.request === requestedPanel ? viewOverride.view : requestedView ?? (desktop ? 'queue' : 'art');
   const showArtwork = desktop || view === 'art';
   const togglePanel = (panel: 'queue' | 'lyrics') => setViewOverride({ request: requestedPanel, view: view === panel ? 'art' : panel });
+  const [lyricsReady, setLyricsReady] = useState(false);
+  const [lyricsQuiet, setLyricsQuiet] = useState(false);
+  const lyricsIdle = useRef<number | undefined>(undefined);
+  const mobileLyrics = !desktop && view === 'lyrics';
+  const canHideControls = mobileLyrics && lyricsReady && !waiting && phase !== 'error';
+  const controlsHidden = canHideControls && lyricsQuiet;
+  const showControls = () => {
+    setLyricsQuiet(false);
+    window.clearTimeout(lyricsIdle.current);
+    if (canHideControls) {
+      lyricsIdle.current = window.setTimeout(() => {
+        if (!document.activeElement?.matches('.player-stage :focus-visible')) setLyricsQuiet(true);
+      }, LYRICS_IDLE_MS);
+    }
+  };
+  useEffect(() => {
+    showControls();
+    return () => window.clearTimeout(lyricsIdle.current);
+  }, [canHideControls, track?.ref]);
+
   if (!track)
     return (
       <div className="pt-safe min-h-dvh">
@@ -68,6 +89,7 @@ export function PlayerPage() {
     );
   const cover = track.cover_url || info?.cover_url || track.cover_small_url;
   const ndSongId = info?.nd_song_id || track.nd_song_id || (track.ref.startsWith('nd:') ? track.ref.slice(3) : null);
+  const coverFallbacks = [track.cover_small_url, info?.cover_url, ndSongId && `/api/nd/cover/${enc(`mf-${ndSongId}`)}?size=300`];
   const owned = info?.kind === 'library';
   const source = owned
     ? null
@@ -90,7 +112,11 @@ export function PlayerPage() {
   };
   const like = <LikeButton songId={ndSongId} refId={track.ref} title={track.title} data={{ ...track }} size={24} />;
   return (
-    <div className="player-stage" data-view={view} data-wide={desktop}>
+    <div className="player-stage" data-view={view} data-wide={desktop} data-lyrics-quiet={controlsHidden}
+      onPointerDownCapture={mobileLyrics && !controlsHidden ? showControls : undefined}
+      onFocusCapture={mobileLyrics && !controlsHidden ? showControls : undefined}
+      onBlurCapture={mobileLyrics && !controlsHidden ? showControls : undefined}
+    >
       <div className="player-backdrop" aria-hidden="true">
         {desktop && cover && <img src={cover} alt="" />}
       </div>
@@ -146,7 +172,7 @@ export function PlayerPage() {
             <div key={track.ref} data-direction={coverTransition} className="player-art-slide">
               <Cover
                 src={cover}
-                fallbacks={[track.cover_small_url, info?.cover_url, ndSongId && `/api/nd/cover/${enc(`mf-${ndSongId}`)}?size=300`]}
+                fallbacks={coverFallbacks}
                 eager
                 alt={track.title}
                 className="player-art aspect-square w-full !rounded-2xl"
@@ -155,7 +181,12 @@ export function PlayerPage() {
           </div>
         </div>}
         <section className="player-core" aria-label="Сейчас играет">
-          <div className="flex items-center gap-2 sm:gap-4">
+          <div className="player-track-info flex items-center gap-2 sm:gap-4">
+            {mobileLyrics && (
+              <div className="player-reading-cover" aria-hidden="true">
+                <Cover src={track.cover_small_url || cover} fallbacks={coverFallbacks} size={44} alt="" />
+              </div>
+            )}
             <div className="min-w-0 flex-1">
               <h1
                 className="player-title line-clamp-2 font-bold"
@@ -203,67 +234,80 @@ export function PlayerPage() {
               ]}
             />
           </div>
-          <div className="mt-2"><SeekBar /></div>
-          <div className="player-transport"><Transport large showRepeat={false} edgeActions={desktop ? undefined : {
-              first: <DislikeTrackButton track={{ ref: track.ref, nd_song_id: ndSongId, title: track.title, artist: track.artist }} />,
-              last: like,
-            }} /></div>
-          {(waiting || phase === 'error') && status && (
-            <p className={cx('mt-2 text-center text-xs', phase === 'error' ? 'text-danger' : 'text-muted')}
-              role={phase === 'error' ? 'alert' : 'status'}>{status}</p>
-          )}
-          {(phase === 'error' || slowStart) && <div className="mt-3 flex flex-wrap justify-center gap-2">
-            <Button small icon="refresh" onClick={slowStart ? restartLoadingTrack : playListening}>
-              {slowStart ? 'Перезапустить загрузку' : 'Повторить'}
-            </Button>
-            {canSkip && <Button small onClick={next}>Следующий</Button>}
-          </div>}
-          {track.rec && (
-            <div className="mt-3 flex items-center gap-1 rounded-xl bg-white/5 py-1 pl-3 pr-1">
-              <Icon name="sparkle" size={16} className="shrink-0 text-accent" />
-              <span className="min-w-0 flex-1 text-xs text-muted">{track.rec.label}</span>
-              <IconButton icon="plus" label="Добавить рекомендацию" onClick={() => void addRec(track)} size={17} />
-              <IconButton icon="minus" label="Не рекомендовать здесь" onClick={() => void hideRec(track)} size={17} />
-            </div>
-          )}
-          <footer className="player-footer">
-            <div className="player-views" role="group" aria-label="Дополнительные кнопки плеера">
-              <RepeatButton large />
-              <IconButton icon="sliders" size={21} label="Качество звука" onClick={() => openPlayerTool('quality')} />
-              <IconButton icon="lyrics" label="Текст песни" aria-pressed={view === 'lyrics'} onClick={() => togglePanel('lyrics')} />
-              {!desktop && context === 'liked' && <ShuffleButton large />}
-            </div>
-            <div className="player-utilities">
-              <div className="flex items-center gap-1">
-                {owned || downloaded ? (
-                  <span className="flex items-center gap-1.5 text-xs text-muted">
-                    <Icon name="check" size={15} />
-                    {downloaded && downloaded !== 'done' ? 'В загрузках' : 'В библиотеке'}
-                  </span>
-                ) : (
-                  <Button small variant="ghost" icon="download" busy={busy} onClick={() => void download()}>
-                    Скачать
-                  </Button>
-                )}
-              </div>
-              {desktop && (
-                <div className="w-36">
-                  <VolumeControl />
+          <div className="player-fold" inert={controlsHidden}>
+            <div className="player-fold-content">
+              <div className="mt-2"><SeekBar /></div>
+              <div className="player-transport"><Transport large showRepeat={false} edgeActions={desktop ? undefined : {
+                  first: <DislikeTrackButton track={{ ref: track.ref, nd_song_id: ndSongId, title: track.title, artist: track.artist }} />,
+                  last: like,
+                }} /></div>
+              {(waiting || phase === 'error') && status && (
+                <p className={cx('mt-2 text-center text-xs', phase === 'error' ? 'text-danger' : 'text-muted')}
+                  role={phase === 'error' ? 'alert' : 'status'}>{status}</p>
+              )}
+              {(phase === 'error' || slowStart) && <div className="mt-3 flex flex-wrap justify-center gap-2">
+                <Button small icon="refresh" onClick={slowStart ? restartLoadingTrack : playListening}>
+                  {slowStart ? 'Перезапустить загрузку' : 'Повторить'}
+                </Button>
+                {canSkip && <Button small onClick={next}>Следующий</Button>}
+              </div>}
+              {track.rec && (
+                <div className="mt-3 flex items-center gap-1 rounded-xl bg-white/5 py-1 pl-3 pr-1">
+                  <Icon name="sparkle" size={16} className="shrink-0 text-accent" />
+                  <span className="min-w-0 flex-1 text-xs text-muted">{track.rec.label}</span>
+                  <IconButton icon="plus" label="Добавить рекомендацию" onClick={() => void addRec(track)} size={17} />
+                  <IconButton icon="minus" label="Не рекомендовать здесь" onClick={() => void hideRec(track)} size={17} />
                 </div>
               )}
-              <div className="flex items-center gap-1">
-                <Link to="/liked" title="Понравившиеся" aria-label="Понравившиеся" className="player-tool-link">
-                  <Icon name="heart" size={18} />
-                </Link>
-                <SleepButton />
-                <DeviceButton />
-              </div>
+              <footer className="player-footer">
+                <div className="player-views" role="group" aria-label="Дополнительные кнопки плеера">
+                  <RepeatButton large />
+                  <IconButton icon="sliders" size={21} label="Качество звука" onClick={() => openPlayerTool('quality')} />
+                  <IconButton icon="lyrics" label="Текст песни" aria-pressed={view === 'lyrics'} onClick={() => togglePanel('lyrics')} />
+                  {!desktop && context === 'liked' && <ShuffleButton large />}
+                </div>
+                <div className="player-utilities">
+                  <div className="flex items-center gap-1">
+                    {owned || downloaded ? (
+                      <span className="flex items-center gap-1.5 text-xs text-muted">
+                        <Icon name="check" size={15} />
+                        {downloaded && downloaded !== 'done' ? 'В загрузках' : 'В библиотеке'}
+                      </span>
+                    ) : (
+                      <Button small variant="ghost" icon="download" busy={busy} onClick={() => void download()}>
+                        Скачать
+                      </Button>
+                    )}
+                  </div>
+                  {desktop && (
+                    <div className="w-36">
+                      <VolumeControl />
+                    </div>
+                  )}
+                  <div className="flex items-center gap-1">
+                    <Link to="/liked" title="Понравившиеся" aria-label="Понравившиеся" className="player-tool-link">
+                      <Icon name="heart" size={18} />
+                    </Link>
+                    <SleepButton />
+                    <DeviceButton />
+                  </div>
+                </div>
+                {!waiting && phase !== 'error' && sourceLabel && <p className="player-source text-xs text-muted">{sourceLabel}</p>}
+              </footer>
             </div>
-            {!waiting && phase !== 'error' && sourceLabel && <p className="player-source text-xs text-muted">{sourceLabel}</p>}
-          </footer>
+          </div>
         </section>
         {view !== 'art' && (
-          <aside key={view} className="player-panel" aria-label={view === 'queue' ? 'Список воспроизведения' : 'Текст текущего трека'}>
+          <aside key={view} className={cx('player-panel', view === 'lyrics' && 'player-panel--lyrics')}
+            aria-label={view === 'queue' ? 'Список воспроизведения' : 'Текст текущего трека'}
+            onWheel={mobileLyrics && !controlsHidden ? showControls : undefined}
+            onTouchMove={mobileLyrics && !controlsHidden ? showControls : undefined}
+            onClickCapture={controlsHidden ? (event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              showControls();
+            } : undefined}>
+            {controlsHidden && <button type="button" className="sr-only focus:not-sr-only" onClick={showControls}>Показать управление</button>}
             {view === 'queue' ? <PlayerQueue timeline={!desktop} /> : (
               <PlayerLyrics
                 key={track.ref}
@@ -275,6 +319,7 @@ export function PlayerPage() {
                 duration={info?.duration_s ?? track.duration_s ?? undefined}
                 playedRef={info?.ref}
                 resolvedKey={`${info?.kind}:${info?.provider}:${info?.page_url}:${info?.nd_song_id}`}
+                onLyricsReady={setLyricsReady}
               />
             )}
           </aside>
@@ -300,7 +345,7 @@ function DislikeTrackButton({ track }: { track: DislikeTarget }) {
 }
 
 function PlayerLyrics(props: Pick<Parameters<typeof MusicTrack>[0],
-  'refId' | 'artist' | 'title' | 'autoArtist' | 'autoTitle' | 'duration' | 'playedRef' | 'resolvedKey'>) {
+  'refId' | 'artist' | 'title' | 'autoArtist' | 'autoTitle' | 'duration' | 'playedRef' | 'resolvedKey' | 'onLyricsReady'>) {
   const position = useListen(s => s.position);
   return <MusicTrack {...props} immersive position={position} onSeek={seek} />;
 }

@@ -167,6 +167,128 @@ button.player-lyric-line:hover { color: #fff; }
 
 .player-stage[data-wide='false'] .player-footer { margin-top: auto; padding-top: 10px; }
 
+.player-stage[data-wide='false'] .player-fold,
+.player-stage[data-wide='false'] .player-fold-content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+
+.player-stage[data-view='lyrics'] .player-panel--lyrics {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.player-stage[data-wide='false'][data-view='lyrics'] {
+  height: 100vh;
+  height: 100dvh;
+}
+
+.player-stage[data-wide='false'][data-view='lyrics'] .player-layout {
+  min-height: 430px;
+  grid-template-rows: minmax(120px, 1fr) auto;
+  align-items: stretch;
+  gap: 12px;
+}
+
+.player-stage[data-wide='false'] .player-panel--lyrics {
+  max-height: none;
+  aspect-ratio: auto;
+}
+
+.player-panel--lyrics .player-lyrics[data-reading] {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  height: 100%;
+  padding-block: 0;
+}
+
+.player-panel--lyrics [data-reading] .player-lyrics-heading { justify-content: flex-end; }
+
+.player-panel--lyrics [data-reading] .player-lyrics-scroll {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+  padding-block: clamp(26px, 9vh, 82px);
+  mask-image: linear-gradient(to bottom, transparent, black 12%, black 85%, transparent);
+  -webkit-mask-image: linear-gradient(to bottom, transparent, black 12%, black 85%, transparent);
+}
+
+.player-panel--lyrics [data-reading] .player-lyric-line {
+  padding: .5em .15em;
+  color: #f6f2f0;
+  opacity: .48;
+}
+
+.player-panel--lyrics [data-reading] button.player-lyric-line[data-near] { opacity: .7; }
+.player-panel--lyrics [data-reading] .player-lyric-line[aria-current='true'],
+.player-panel--lyrics [data-reading] .player-lyric-line:focus-visible {
+  opacity: 1;
+  color: #fff4ec;
+  box-shadow: none;
+}
+
+.player-panel--lyrics [data-reading] p.player-lyric-line { opacity: 1; }
+
+.player-stage[data-wide='false'][data-view='lyrics'] .player-fold {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+}
+
+.player-stage[data-wide='false'][data-view='lyrics'] .player-fold-content {
+  min-height: 0;
+  overflow: clip;
+}
+
+.player-stage[data-wide='false'][data-view='lyrics'] .player-reading-cover {
+  flex: none;
+  width: 0;
+  margin-inline-end: -8px;
+  overflow: hidden;
+  opacity: 0;
+}
+
+.player-stage[data-wide='false'][data-view='lyrics'][data-lyrics-quiet='true'] .player-reading-cover {
+  width: 44px;
+  margin-inline-end: 0;
+  opacity: 1;
+}
+
+.player-stage[data-lyrics-quiet='true'][data-view='lyrics'] .player-fold {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.player-stage[data-wide='false'][data-view='lyrics'] .player-track-info { margin-bottom: 0; }
+.player-stage[data-wide='false'][data-view='lyrics'][data-lyrics-quiet='true'] .player-track-info {
+  margin-bottom: clamp(24px, 10vh, 92px);
+}
+
+.player-stage[data-lyrics-quiet='true'] .player-lyrics-heading,
+.player-stage[data-lyrics-quiet='true'] .player-lyrics [data-lyric-source] {
+  opacity: 0;
+  visibility: hidden;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .player-stage[data-wide='false'][data-view='lyrics'] .player-fold {
+    transition: grid-template-rows .32s ease, opacity .23s ease, visibility .23s;
+  }
+
+  .player-reading-cover { transition: width .32s ease, opacity .23s ease, margin-inline-end .32s ease; }
+  .player-stage[data-view='lyrics'] .player-track-info { transition: margin-bottom .32s ease; }
+  .player-panel--lyrics .player-lyrics-heading, .player-lyrics [data-lyric-source] {
+    transition: opacity .23s ease, visibility .23s;
+  }
+  .player-panel--lyrics [data-reading] .player-lyric-line { transition: opacity .23s ease; }
+}
+
 .player-stage[data-wide='false'][data-view='queue'] .player-core { display: none; }
 .player-stage[data-wide='false'][data-view='queue'] .player-panel {
   height: calc(100vh - 92px);

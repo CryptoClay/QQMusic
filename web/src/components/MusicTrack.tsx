@@ -67,6 +67,7 @@ export function MusicTrack({
   playedRef,
   resolvedKey,
   immersive = false,
+  onLyricsReady,
 }: {
   refId: string;
   artist: string;
@@ -79,6 +80,7 @@ export function MusicTrack({
   playedRef?: string;
   resolvedKey?: string;
   immersive?: boolean;
+  onLyricsReady?: (ready: boolean) => void;
 }) {
   const { me } = useSession();
   const res = useAsync(
@@ -114,6 +116,11 @@ export function MusicTrack({
     activeLine = useRef<HTMLButtonElement>(null);
   const manualScrollUntil = useRef(0);
   const lines = useMemo(() => parseLrc(lyric.synced), [lyric.synced]);
+  const reading = immersive && !!(lines.length || lyric.plain) && !edit && !res.error;
+  useEffect(() => {
+    onLyricsReady?.(reading);
+    return () => onLyricsReady?.(false);
+  }, [onLyricsReady, reading]);
   let active = -1;
   for (let i = lines.length - 1; i >= 0; i--) {
     if (lines[i].time <= position) { active = i; break; }
@@ -211,9 +218,10 @@ export function MusicTrack({
     setBusy(false);
   };
   return (
-    <section className={immersive ? 'player-lyrics' : 'space-y-4 rounded-2xl border border-line bg-surface p-4'} aria-label="Текст, версия и заметки">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="font-semibold">{immersive ? 'Текст песни' : 'Текст и версия трека'}</h2>
+    <section className={immersive ? 'player-lyrics' : 'space-y-4 rounded-2xl border border-line bg-surface p-4'}
+      data-reading={reading || undefined} data-editing={immersive && edit || undefined} aria-label="Текст, версия и заметки">
+      <div className={`flex flex-wrap items-center justify-between gap-2 ${immersive ? 'player-lyrics-heading' : ''}`}>
+        <h2 className={reading ? 'sr-only' : 'font-semibold'}>{immersive ? 'Текст песни' : 'Текст и версия трека'}</h2>
         <Button small disabled={!res.data || res.loading} onClick={begin}>
           {edit ? 'Закрыть редактор' : 'Текст и заметки'}
         </Button>
@@ -225,10 +233,12 @@ export function MusicTrack({
       ) : (
         res.data && (
           <>
-            <p className={res.data.version.status === 'edited' ? 'text-sm text-warn' : 'text-sm text-muted'}>
-              {labels[res.data.version.status] ?? labels.unknown}
-            </p>
-            {res.data.version.note && <p className="text-sm text-muted">{res.data.version.note}</p>}
+            {(!reading || res.data.version.status === 'edited') && (
+              <p className={res.data.version.status === 'edited' ? 'text-sm text-warn' : 'text-sm text-muted'}>
+                {labels[res.data.version.status] ?? labels.unknown}
+              </p>
+            )}
+            {!reading && res.data.version.note && <p className="text-sm text-muted">{res.data.version.note}</p>}
             <div ref={lyricBox} className={immersive ? 'player-lyrics-scroll overflow-y-auto' : 'max-h-80 space-y-3 overflow-y-auto'} aria-label="Текст песни" onTouchMove={holdScroll} onWheel={holdScroll}>
               {lines.length ? (
                 lines.map((line, i) => (
@@ -242,6 +252,7 @@ export function MusicTrack({
                       onSeek?.(line.time);
                     }}
                     aria-current={i === active ? 'true' : undefined}
+                    data-near={reading && Math.abs(i - Math.max(active, 0)) <= 1 ? true : undefined}
                     className={immersive ? 'player-lyric-line' : `block w-full text-left leading-7 ${i === active ? 'font-semibold text-accent' : 'text-muted'}`}
                   >
                     {line.text || '♪'}
@@ -260,6 +271,7 @@ export function MusicTrack({
               (lyric.source.startsWith('https://') ? (
                 <a
                   className="text-xs text-muted underline"
+                  data-lyric-source
                   href={lyric.source}
                   target="_blank"
                   rel="noreferrer"
@@ -267,9 +279,9 @@ export function MusicTrack({
                   Источник текста
                 </a>
               ) : (
-                <p className="text-xs text-muted">{lyric.source}</p>
+                <p className="text-xs text-muted" data-lyric-source>{lyric.source}</p>
               ))}
-            {(res.data.personal.note || res.data.personal.tags?.length) && (
+            {!reading && (res.data.personal.note || res.data.personal.tags?.length) && (
               <div className="rounded-xl bg-raised p-3">
                 <p className="text-xs text-muted">Только для вас · {res.data.personal.tags?.join(' · ')}</p>
                 <p className="whitespace-pre-wrap text-sm">{res.data.personal.note}</p>

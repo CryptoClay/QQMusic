@@ -134,7 +134,52 @@ function Hero({ cover, round, title, sub, right }: { cover?: string | null; roun
 
 // --- pages -------------------------------------------------------------------------------------------------
 
-const LIKED_PAGE_SIZE = 50;
+const LIKED_BATCH_SIZE = 50;
+
+function LikedTrackList({ tracks, compact, view, restoreKey }: {
+  tracks: readonly NdSongOut[];
+  compact: boolean;
+  view: string;
+  restoreKey: string;
+}) {
+  const [limit, setLimit] = useState(() => {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(restoreKey) ?? 'null');
+      if (saved?.view === view && Number.isSafeInteger(saved.limit) && saved.limit > 0) {
+        return Math.max(LIKED_BATCH_SIZE, Math.min(saved.limit, tracks.length));
+      }
+    } catch { /* Optional storage */ }
+    return LIKED_BATCH_SIZE;
+  });
+  const more = useRef<HTMLDivElement>(null);
+  const remaining = limit < tracks.length;
+  const canObserve = typeof IntersectionObserver === 'function';
+  const loadMore = () => setLimit(value => Math.min(value + LIKED_BATCH_SIZE, tracks.length));
+
+  useEffect(() => {
+    if (!remaining || !canObserve || !more.current) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry?.isIntersecting) return;
+      observer.disconnect();
+      setLimit(value => Math.min(value + LIKED_BATCH_SIZE, tracks.length));
+    }, { rootMargin: '180px 0px' });
+    observer.observe(more.current);
+    return () => observer.disconnect();
+  }, [limit, remaining, canObserve, tracks.length]);
+
+  useEffect(() => {
+    try { sessionStorage.setItem(restoreKey, JSON.stringify({ view, limit })); } catch { /* Optional storage */ }
+  }, [limit, restoreKey, view]);
+
+  return (
+    <>
+      <SongList tracks={tracks.slice(0, limit)} queue={tracks} context="liked" compact={compact} />
+      {remaining && <div ref={more} className="min-h-4 px-4 text-center" data-liked-more>
+        {!canObserve && <Button small onClick={loadMore}>Загрузить ещё</Button>}
+      </div>}
+    </>
+  );
+}
 
 export function LikedPage() {
   const desktop = useDesktop();
@@ -174,9 +219,6 @@ export function LikedPage() {
   const sorting = params.get('sort');
   const sort = sorting === 'oldest' || sorting === 'artist' ? sorting : 'recent';
   const downloadedOnly = params.has('downloaded');
-  const requestedPage = Number(params.get('page'));
-  const page = Number.isSafeInteger(requestedPage) ? Math.max(1, requestedPage) : 1;
-  const listStart = useRef<HTMLDivElement>(null);
   const songs = res.data?.songs ?? [];
   const shown = useMemo(() => {
     const needle = q.trim().toLocaleLowerCase('ru');
@@ -192,15 +234,8 @@ export function LikedPage() {
     }
     return filtered;
   }, [songs, q, sort, downloadedOnly]);
-  const pageCount = Math.max(1, Math.ceil(shown.length / LIKED_PAGE_SIZE));
-  const visiblePage = Math.min(page, pageCount);
-  const start = (visiblePage - 1) * LIKED_PAGE_SIZE;
-  const move = (delta: number) => {
-    const target = visiblePage + delta;
-    setParams({ page: target === 1 ? null : String(target) });
-    listStart.current?.focus({ preventScroll: true });
-    listStart.current?.scrollIntoView({ block: 'start' });
-  };
+  const listKey = JSON.stringify([q, sort, downloadedOnly]);
+  const restoreKey = `${viewKey}:rows`;
 
   return (
     <div className="liked-page">
@@ -240,17 +275,9 @@ export function LikedPage() {
               </div>
             </div>
           )}
-          <div ref={listStart} tabIndex={-1} className="scroll-mt-20 focus:outline-none">
-            {shown.length ? <SongList tracks={shown.slice(start, start + LIKED_PAGE_SIZE)} queue={shown} context="liked" compact={!desktop} /> :
-              <Empty icon="search" title="Треки не найдены" />}
-          </div>
-          {pageCount > 1 && <nav aria-label="Страницы понравившихся" className="flex items-center justify-between gap-2 px-4 py-4">
-            <Button small className="!min-h-11" disabled={visiblePage === 1} onClick={() => move(-1)}>Назад</Button>
-            <span className="text-center text-xs tabular-nums text-muted" aria-live="polite">
-              {start + 1}–{Math.min(start + LIKED_PAGE_SIZE, shown.length)} из {shown.length}
-            </span>
-            <Button small className="!min-h-11" disabled={visiblePage === pageCount} onClick={() => move(1)}>Дальше</Button>
-          </nav>}
+          {shown.length ? (
+            <LikedTrackList key={listKey} tracks={shown} compact={!desktop} view={listKey} restoreKey={restoreKey} />
+          ) : <Empty icon="search" title="Треки не найдены" />}
           {!q && <AlbumRow title="Альбомы" albums={res.data?.albums ?? []} rowKey="liked:albums" />}
           {!q && (res.data?.artists.length ?? 0) > 0 && (
             <section aria-label="Исполнители">
