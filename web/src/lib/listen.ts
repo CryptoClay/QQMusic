@@ -589,7 +589,8 @@ async function diagnoseStream(a: HTMLAudioElement) {
       cache: 'no-store', credentials: 'same-origin', signal: ctl.signal,
     });
     status = response.status;
-    if (response.status === 408 || response.status === 429 || response.status >= 500) code = 2;
+    const unavailable = response.headers.get('X-QQMusic-Listen-Error') === 'full_unavailable';
+    if (!unavailable && (response.status === 408 || response.status === 429 || response.status >= 500)) code = 2;
     if (!response.ok) {
       const body = await response.json().catch(() => null);
       detail = typeof body?.detail === 'string' ? body.detail : `Сервер не отдал аудио (HTTP ${response.status}).`;
@@ -719,7 +720,12 @@ function start(queue: readonly ListenTrack[], index: number, position = 0, autop
     (e: unknown) => {
       if (isAbort(e) || resolving !== ctl) return;
       // The audio may already be playing: metadata and media are independent requests.
-      if (state.phase === 'playing' || streamDiagnosis || recoveryTimer !== undefined ||
+      if (state.phase === 'playing') return;
+      if (e instanceof ApiError && e.code === 'full_unavailable' && state.phase !== 'paused') {
+        if (!skipUnavailableWaveTrack()) stopFailedStream(a, errorMessage(e));
+        return;
+      }
+      if (streamDiagnosis || recoveryTimer !== undefined ||
         (e instanceof ApiError && (e.status === 0 || e.status === 408 || e.status === 429 || e.status >= 500))) return;
       if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
         stopFailedStream(a, errorMessage(e));

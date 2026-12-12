@@ -79,6 +79,7 @@ TRANSIENT_TTL_S = 60
 PREVIEW_S = 30
 # Fewer search results than a download's 15 (when its API fails, YouTube Music looks up each one) and no track pages
 SEARCH_LIMIT = 4
+FULL_INDEX_SEARCH_LIMIT = 12
 PROBE_RANGE = "bytes=0-0"
 HEARD_CHECK_WAIT_S = 10  # a download waits this long for the check of the file just heard
 PREFETCH_WORKERS = 3
@@ -104,9 +105,10 @@ Kind = Literal["full", "preview", "library"]
 class ListenError(Exception):
     """Nothing to play; `status` is the HTTP status for the API."""
 
-    def __init__(self, status: int, message: str):
+    def __init__(self, status: int, message: str, *, code: str | None = None):
         super().__init__(message)
         self.status = status
+        self.code = code
 
 
 class _DownloadRequired(ListenError):
@@ -690,7 +692,8 @@ async def _resolve(ref: str, *, probe: bool, remembered: bool, full_only: bool =
         choice = await (_resolve_deezer(ref, id_, probe, full_only=full_only, excluded=excluded) if src == "dz" else _resolve_hitmoz(ref, id_, probe))
         how = "probed" if probe else "searched"
         if full_only and choice.kind == "preview":
-            raise ListenError(503, "Полная версия пока недоступна. Повторите позже или выберите другой источник.")
+            raise ListenError(503, "Полная версия пока недоступна в подключённых источниках.",
+                              code="full_unavailable")
         await _save(choice)
     _prune()
     _choices[ref] = choice
@@ -780,12 +783,12 @@ async def _resolve_deezer(ref: str, id_: str, probe: bool, *, full_only: bool = 
     trouble: list[str] = []  # sources that failed, files that didn't open: "not found" may not be true
     if probe:
         for p in providers:
-            if cands := await _search(ref, p, pq, trouble, excluded=excluded):
+            if cands := await _search(ref, p, pq, trouble, excluded=excluded, full_only=full_only):
                 choice = full(cands)
                 if await _opens_bounded(choice):
                     return choice
                 trouble.append(f"{p.name}: файлы не открываются")
-    elif cands := await _search_all(ref, providers, pq, trouble):
+    elif cands := await _search_all(ref, providers, pq, trouble, full_only=full_only):
         return full(cands)
 
     # A failed regular source must not silently turn a full-song request into a short preview.
@@ -827,9 +830,12 @@ async def _opens_bounded(choice: Choice) -> bool:
 
 
 async def _search(ref: str, p, pq: TrackQuery, trouble: list[str], *, timeout_s: float | None = None,
-                  excluded: frozenset[tuple[str, str]] = frozenset()) -> list[Candidate]:
+                  excluded: frozenset[tuple[str, str]] = frozenset(), full_only: bool = False) -> list[Candidate]:
+    # These indexes can place other recordings ahead of the exact release. Video providers
+    # are still queried with the smaller limit because each result can cost an extra request.
+    limit = FULL_INDEX_SEARCH_LIMIT if full_only and p.name in {"hitmoz", "hitmos_fm"} else SEARCH_LIMIT
     try:
-        cands, err = await asyncio.wait_for(search_provider(p, pq, 0, limit=SEARCH_LIMIT, enrich_top_n=0),
+        cands, err = await asyncio.wait_for(search_provider(p, pq, 0, limit=limit, enrich_top_n=0),
                                           SEARCH_TIMEOUT_S if timeout_s is None else timeout_s)
     except TimeoutError:
         cands, err = [], f"{p.name}: превышено время ожидания поиска"
@@ -839,9 +845,9 @@ async def _search(ref: str, p, pq: TrackQuery, trouble: list[str], *, timeout_s:
     return [c for c in cands if (c.provider, c.provider_id) not in excluded][:MAX_TRIES_PER_PROVIDER]
 
 
-async def _search_all(ref: str, providers: list, pq: TrackQuery, trouble: list[str]) -> list[Candidate]:
+async def _search_all(ref: str, providers: list, pq: TrackQuery, trouble: list[str], *, full_only: bool = False) -> list[Candidate]:
     """All sources at once; the first in source order that has the track wins (the rest are cancelled)."""
-    tasks = [asyncio.create_task(_search(ref, p, pq, trouble)) for p in providers]
+    tasks = [asyncio.create_task(_search(ref, p, pq, trouble, full_only=full_only)) for p in providers]
     try:
         for t in tasks:
             if cands := await t:

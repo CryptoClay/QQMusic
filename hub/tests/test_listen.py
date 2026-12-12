@@ -541,6 +541,7 @@ async def test_metadata_full_explicitly_rejects_preview_and_preserves_legacy_def
     assert (await c.get("/api/listen", params={"ref": "dz:100"})).json()["kind"] == "preview"
     r = await c.get("/api/listen", params={"ref": "dz:100", "full": "1"})
     assert r.status_code == 503
+    assert r.headers["x-qqmusic-listen-error"] == "full_unavailable"
     env["hm"].cands = [cand("1", "https://cdn.test/good.mp3")]
     r = await c.get("/api/listen", params={"ref": "dz:100", "full": "1"})
     assert r.status_code == 200, r.text
@@ -573,7 +574,34 @@ async def test_full_song_request_never_plays_a_preview(env):
     response = await c.get("/api/listen/stream", params={"ref": "dz:100", "full": "1"})
     assert response.status_code == 503, response.text
     assert "Полная версия" in response.json()["detail"]
+    assert response.headers["x-qqmusic-listen-error"] == "full_unavailable"
     assert not any(call.request.url.host == "preview.test" for call in env["mock"].calls)
+
+
+async def test_full_song_finds_the_recording_beyond_the_first_four_index_results(env, monkeypatch):
+    from app.services import svc
+
+    artist, title = "Pointwave", "Горящий театр"
+    svc.deezer.track = svc.deezer.track.model_copy(update={
+        "artist": artist, "artists": [artist], "title": title, "duration_s": 164, "isrc": None,
+    })
+    client, index = env["client"], env["hm"]
+    index.cands = [cand(str(i), "https://cdn.test/dead.mp3") for i in range(11)] + [
+        cand("11", "https://cdn.test/good.mp3", title=title).model_copy(
+            update={"artist": artist.upper(), "duration_s": 163},
+        ),
+    ]
+    search = index.search
+
+    async def bounded_search(query, limit=10):
+        return (await search(query, limit))[:limit]
+
+    monkeypatch.setattr(index, "search", bounded_search)
+    response = await client.get("/api/listen/stream", params={"ref": "dz:100", "full": 1},
+                                headers={"Range": "bytes=0-31"})
+    assert response.status_code == 206, response.text
+    assert response.content == AUDIO[:32]
+    assert index.limits == [12]
 
 
 async def test_full_song_replaces_a_cached_preview_with_the_download_fallback(env):

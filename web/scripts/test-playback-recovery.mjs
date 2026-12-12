@@ -32,7 +32,7 @@ test('cover reacts to short flicks and deliberate drags without taking over a ve
   assert.equal(coverSwipeTrack(65, 10, 1300), null);
 });
 
-async function playerRecovery(online = true, status = 206) {
+async function playerRecovery(online = true, status = 206, listenError = null) {
   const source = await readFile(new URL('../src/lib/listen.ts', import.meta.url), 'utf8');
   const timers = new Map();
   const events = {};
@@ -43,7 +43,11 @@ async function playerRecovery(online = true, status = 206) {
     recoveryDelay,
     playbackError,
     navigator: { onLine: online },
-    fetch: async () => ({ status, ok: status < 300, json: async () => ({ detail: 'Источник временно недоступен' }) }),
+    fetch: async () => ({
+      status, ok: status < 300,
+      headers: new Headers(listenError ? { 'X-QQMusic-Listen-Error': listenError } : {}),
+      json: async () => ({ detail: 'Источник временно недоступен' }),
+    }),
     Date: { now: () => now },
     AbortController,
     window: {
@@ -174,6 +178,10 @@ test('media error 4 retries a server outage but reports a missing file without r
   assert.equal(transient.timers.size, 1);
   transient.tick();
   assert.match(transient.driver.snapshot().src, /retry=/);
+  const unavailable = await playerRecovery(true, 503, 'full_unavailable');
+  await unavailable.driver.diagnose();
+  assert.equal(unavailable.timers.size, 0);
+  assert.equal(unavailable.driver.snapshot().state.error, 'Источник временно недоступен');
   const missing = await playerRecovery(true, 404);
   await missing.driver.diagnose();
   assert.equal(missing.timers.size, 0);

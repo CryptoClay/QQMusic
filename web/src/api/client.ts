@@ -68,9 +68,11 @@ import type {
 
 export class ApiError extends Error {
   readonly status: number;
-  constructor(status: number, message: string) {
+  readonly code?: string;
+  constructor(status: number, message: string, code?: string) {
     super(message);
     this.status = status;
+    this.code = code;
     this.name = 'ApiError';
   }
 }
@@ -107,7 +109,7 @@ async function errorFromResponse(res: Response): Promise<ApiError> {
   } catch {
     /* not JSON */
   }
-  return new ApiError(res.status, detailToMessage(detail, res.status));
+  return new ApiError(res.status, detailToMessage(detail, res.status), res.headers.get('X-QQMusic-Listen-Error') ?? undefined);
 }
 
 type Query = Record<string, string | number | boolean | null | undefined>;

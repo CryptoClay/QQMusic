@@ -18,6 +18,11 @@ from app.models import User
 router = APIRouter(prefix="/api/listen", tags=["listen"])
 
 
+def _http_error(error: listen.ListenError) -> HTTPException:
+    headers = {"X-QQMusic-Listen-Error": error.code} if error.code else None
+    return HTTPException(error.status, str(error), headers=headers)
+
+
 class PrepareIn(BaseModel):
     current: str | None = Field(default=None, max_length=500)
     refs: list[str] = Field(default_factory=list, max_length=2)
@@ -50,7 +55,7 @@ async def _choose(ref: str, *, full_only: bool = False, user: User | None = None
             ref = target
         raise HTTPException(409, 'Слишком много переходов между версиями трека')
     except listen.ListenError as e:
-        raise HTTPException(e.status, str(e)) from e
+        raise _http_error(e) from e
 
 
 class WaveReadinessIn(BaseModel):
@@ -114,7 +119,7 @@ async def preview(ref: str, request: Request, user: User = Depends(current_user)
         response, source = await listen.open_stream(choice, request.headers.get("range"))
         media = listen._upstream_media(choice, response, source)
     except listen.ListenError as e:
-        raise HTTPException(e.status, str(e)) from e
+        raise _http_error(e) from e
     headers = {**media.headers, "accept-ranges": "bytes", "cache-control": "no-store",
                "X-QQMusic-Listen-Kind": "preview", "X-HomeMusic-Listen-Kind": "preview"}
     if media.body is None:
@@ -137,7 +142,7 @@ async def stream(ref: str, request: Request, q: str | None = None, full: bool = 
         selected = await _choose(ref, full_only=full, user=user, background=ahead)
         m = await listen.open_media(selected, rng or None, ahead=ahead, quality=q, full_only=full)
     except listen.ListenError as e:
-        raise HTTPException(e.status, str(e)) from e
+        raise _http_error(e) from e
     if m.choice.kind == "full" and not ahead and (not rng or rng.startswith("bytes=0-")):
         from app.imports.core import listened
 
