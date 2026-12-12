@@ -448,11 +448,14 @@ async def test_public_playlist_is_opt_in_and_saves_a_private_copy(care):
     assert (await viewer.post(saved_path)).status_code == 404
     assert (await patch(owner, row, published=True)).status_code == 422
     song = {"ref": "nd:nd1", "title": "Song", "artist": "Band"}
-    res = await patch(owner, row, items=[song], published=True, description="A public description")
+    res = await patch(owner, row, items=[song], published=True, description="Музыка для дороги", category="rock")
     assert res.status_code == 200, res.text
     row = res.json()
     directory = (await viewer.get("/api/community/published-playlists")).json()
-    assert directory["items"] == [{"id": row["id"], "name": row["name"], "description": row["description"], "track_count": 1}]
+    assert directory["items"] == [{"id": row["id"], "name": row["name"], "description": row["description"], "track_count": 1, "category": "rock"}]
+    assert (await viewer.get("/api/community/published-playlists", params={"q": "ДОРОГИ", "category": "rock"})).json() == directory
+    assert (await viewer.get("/api/community/published-playlists", params={"q": "%_"})).json()["items"] == []
+    assert (await viewer.get("/api/community/published-playlists", params={"category": "pop"})).json()["items"] == []
     public = (await viewer.get(path)).json()
     assert public["public_view"] and public["members"] == [] and public["owner_id"] is None
     assert (await patch(viewer, public, published=False)).status_code == 404
@@ -480,3 +483,81 @@ async def test_track_reports_are_deduplicated_and_visible_only_to_admin(care):
     assert (await admin.patch(update_path, json={"status": "fixed"})).status_code == 200
     assert (await admin.get(path)).json()["items"] == []
     assert (await admin.get(path, params={"status": "fixed"})).json()["items"][0]["id"] == report["id"]
+
+
+async def test_report_replaces_catalog_file_and_undo_restores_it(care, monkeypatch):
+    from app.db import session_scope
+    from app.models import Track
+
+    async def verify(ref, artist, title, duration):
+        assert ref == "dz:985"
+        return "985"
+    monkeypatch.setattr("app.library.catalog_link.validate_catalog_link", verify)
+    async with session_scope() as s:
+        prior = await s.get(Track, 1)
+        prior.deezer_track_id = "985"
+    user, admin = care["user"], care["admin"]
+    reports = "/api/community/track-reports"
+    report = await user.post(reports, json={"ref": "dz:985", "title": "Song", "artist": "Band", "reason": "version"})
+    path = f"{reports}/{report.json()['id']}/fixes"
+    assert (await user.post(path, json={"track_id": 2})).status_code == 403
+    result = await admin.post(path, json={"track_id": 2})
+    assert result.status_code == 200, result.text
+    data = (await admin.get(path)).json()
+    assert [row["id"] for row in data["bound"]] == [2]
+    fix, = data["fixes"]
+    undo = f"{path}/{fix['id']}/undo"
+    assert (await admin.post(undo)).status_code == 200
+    assert (await admin.post(undo)).status_code == 409
+    data = (await admin.get(path)).json()
+    assert [row["id"] for row in data["bound"]] == [1]
+    assert data["fixes"][0]["undone_at"]
+
+
+async def test_upload_moderation_holds_files_until_approval(care):
+    import json
+    from app.api.uploads import cleanup_uploads
+    from app.db import session_scope
+    from app.models import Track, Upload
+
+    user, admin = care["user"], care["admin"]
+    data = io.BytesIO()
+    with wave.open(data, "wb") as file:
+        file.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
+        file.writeframes(bytes(16000))
+    batch = await user.post("/api/uploads", files={"files": ("test.wav", data.getvalue(), "audio/wav")})
+    assert batch.status_code == 200, batch.text
+    uid = batch.json()[0]["id"]
+    payload = {"album": {"mode": "new", "title": "Queued Album", "album_artist": "Test Band"},
+               "tracks": [{"upload_id": uid, "title": "Queued Song", "artist": "Test Band"}]}
+    form = {"payload": json.dumps(payload)}
+    sent = await user.post("/api/uploads/commit", data=form)
+    assert sent.status_code == 200, sent.text
+    assert sent.json()["album_id"] is None
+    path = f"/api/uploads/moderation/{sent.json()['submission_id']}"
+    assert (await user.post("/api/uploads/commit", data=form)).status_code == 409
+    assert (await user.delete(f"/api/uploads/{uid}")).status_code == 409
+    assert (await user.get(path)).status_code == 403
+    assert (await user.post(path, json={"decision": "publish"})).status_code == 403
+    async with session_scope() as s:
+        assert not await s.scalar(select(Track.id).where(Track.title == "Queued Song"))
+        staged = await s.get(Upload, uid)
+        staged_path = care["music"] / "staging" / staged.staging_path
+    import os
+    os.utime(staged_path, (1, 1))
+    await cleanup_uploads()
+    assert staged_path.is_file()
+    clip = await admin.get(f"{path}/audio/{uid}", headers={"Range": "bytes=0-31"})
+    assert clip.status_code == 206 and clip.content.startswith(b"RIFF")
+    rejected = await admin.post(path, json={"decision": "reject", "note": "Проверьте название"})
+    assert rejected.status_code == 200, rejected.text
+    own, = (await user.get("/api/uploads/submissions")).json()
+    assert (own["status"], own["note"]) == ("rejected", "Проверьте название")
+    assert (await admin.get("/api/uploads/submissions")).json() == []
+    sent = await user.post("/api/uploads/commit", data=form)
+    assert sent.status_code == 200, sent.text
+    path = f"/api/uploads/moderation/{sent.json()['submission_id']}"
+    published = await admin.post(path, json={"decision": "publish"})
+    assert published.status_code == 200 and published.json()["imported"] == 1, published.text
+    assert (await admin.post(path, json={"decision": "publish"})).status_code == 409
+    assert (await user.get("/api/uploads/submissions")).json()[0]["status"] == "published"

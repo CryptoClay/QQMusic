@@ -4,6 +4,7 @@ import { Icon, type IconName } from '../components/Icon';
 import { DeviceButton } from '../components/PlayerTools';
 import { Cover, ErrorState, SectionTitle, SkeletonRows } from '../components/ui';
 import { WaveHero } from '../components/WaveHero';
+import { community, type PublishedPlaylists } from '../lib/community';
 import { useHubEvent } from '../lib/events';
 import { tracksWord } from '../lib/format';
 import { useAsync } from '../lib/hooks';
@@ -21,6 +22,7 @@ export function HomePage() {
   const { me } = useSession();
   const library = useAsync(api.ndHome, []);
   const personal = useAsync((signal) => request<PersonalHome>('GET', '/api/experience/home', { signal }), []);
+  const published = useAsync(signal => community<PublishedPlaylists>('/published-playlists?limit=4', signal), []);
   const pinIds = personal.data?.pinned_playlist_ids ?? [];
   const hasPins = pinIds.length > 0;
   const playlists = useAsync(api.playlists, [], hasPins);
@@ -75,6 +77,19 @@ export function HomePage() {
       <section className="pt-4" aria-labelledby="home-discover-title">
         <h2 id="home-discover-title" className="px-4 pb-2 text-lg font-semibold">Открытия</h2>
         <div className="px-4" data-reveal><HomeMix /></div>
+        {!!published.data?.items.length && <section>
+          <SectionTitle right={<Link to="/published-playlists" className="text-sm text-muted">Все</Link>}>
+            Свежие подборки
+          </SectionTitle>
+          <ul className="divide-y divide-line px-4 sm:grid sm:grid-cols-2 sm:gap-x-6 sm:divide-y-0">
+            {published.data.items.map(playlist => <li key={playlist.id} className="min-w-0">
+              <Link to={'/community-playlist/' + playlist.id} className="block rounded-lg px-2 py-3 hover:bg-hover">
+                <p className="truncate font-semibold">{playlist.name}</p>
+                <p className="truncate text-sm text-muted">{playlist.description || tracksWord(playlist.track_count)}</p>
+              </Link>
+            </li>)}
+          </ul>
+        </section>}
         {!!d?.radio.length && <section className="pt-2" aria-label="Радиостанции">
           <SectionTitle right={<Link to="/artists" className="text-sm text-muted hover:text-fg">Все</Link>}>Радиостанции</SectionTitle>
           <ArtistRow artists={d.radio} rowKey="home:radio" radio />

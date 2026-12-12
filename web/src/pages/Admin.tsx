@@ -59,6 +59,7 @@ export function AdminPage() {
     <div className="qq-admin-index mx-auto max-w-[1080px] pb-10">
       <div className="flex flex-wrap gap-4 px-4 pb-2 pt-3 text-sm text-accent">
         <Link to="/admin/track-reports">Проблемы с треками</Link>
+        <Link to="/admin/uploads">Проверка загрузок</Link>
         <Link to="/sources">Состояние источников</Link>
       </div>
       <PageHeader title="Пользователи" back={EMBEDDED ? undefined : '/more'} right={

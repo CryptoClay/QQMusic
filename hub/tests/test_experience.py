@@ -144,8 +144,8 @@ async def test_local_search_quality_availability_unicode_and_literal_wildcards(c
 
 async def test_server_admin_only_and_never_returns_secret_exception_text(care, monkeypatch):
     async def ping():
-        return True
-    monkeypatch.setattr("app.api.system._navidrome_ok", ping)
+        return "auth"
+    monkeypatch.setattr("app.api.system.navidrome_check", ping)
     from app.db import session_scope
     from app.models import DownloadBatch, DownloadItem
 
@@ -162,6 +162,14 @@ async def test_server_admin_only_and_never_returns_secret_exception_text(care, m
     assert "title" not in r.json()["failures"][0] and "artist" not in r.json()["failures"][0]
     assert "secret-token" not in r.text and str(care["music"]) not in r.text
     assert r.json()["downloads"]["failed"] == 1
+    assert r.json()["navidrome_check"] == "auth" and not r.json()["navidrome"]
+    sample_path = "/api/experience/server/audio-sample"
+    assert (await care["user"].get(sample_path)).status_code == 403
+    sample = (await care["admin"].get(sample_path)).json()
+    assert sample["status"] == "ready"
+    clip = await care["admin"].get("/api/listen/stream", params={"ref": sample["ref"], "full": 1},
+                                  headers={"Range": "bytes=0-31"})
+    assert clip.status_code == 206 and len(clip.content) == 32
     assert len(r.json()["disks"]) == 2
 
 

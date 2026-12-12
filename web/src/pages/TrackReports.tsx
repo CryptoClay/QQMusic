@@ -1,4 +1,7 @@
 import { useState } from 'react';
+import { checkAudio } from '../lib/audioCheck';
+import type { LibrarySong } from '../lib/community';
+import { LibrarySearch } from './Community';
 import { request, withQuery } from '../api/client';
 import { Button, Empty, ErrorState, Field, Loading, PageHeader } from '../components/ui';
 import { useAsync } from '../lib/hooks';
@@ -51,6 +54,7 @@ export function ReportTrackPage({ refId, title, artist }: { refId: string; title
 
 export function TrackReportsPage() {
   const { me } = useSession();
+  const [active, setActive] = useState<number>();
   const [status, setStatus] = useState<Status>('open');
   const [before, setBefore] = useState<number>();
   const [busy, setBusy] = useState(false);
@@ -79,11 +83,15 @@ export function TrackReportsPage() {
             </Link>
             <p className="text-sm text-muted">{reasons[report.reason]} · {fmtWhen(report.created_at)}</p>
             <div className="flex flex-wrap gap-2">
+              <Button small onClick={() => setActive(active === report.id ? undefined : report.id)}>
+                {active === report.id ? 'Свернуть' : 'Проверить и исправить'}
+              </Button>
               {status === 'open' ? <>
                 <Button small disabled={busy} onClick={() => void update(report.id, 'fixed')}>Исправлено</Button>
                 <Button small disabled={busy} onClick={() => void update(report.id, 'dismissed')}>Закрыть</Button>
               </> : <Button small disabled={busy} onClick={() => void update(report.id, 'open')}>Открыть снова</Button>}
             </div>
+            {active === report.id && <ReportRepair report={report} onChange={() => reports.reload(true)} />}
           </li>)}
         </ul> : <Empty icon="note" title="Сообщений нет" />}
       <div className="flex gap-2">
@@ -92,4 +100,65 @@ export function TrackReportsPage() {
       </div>
     </div>
   </div>;
+}
+
+
+interface RepairHistory {
+  bound: { id: number; album_id: number | null; artist: string; title: string }[];
+  fixes: { id: number; changes: { track_id: number; title: string; before: string | null; after: string | null }[];
+    created_at: string; undone_at: string | null }[];
+}
+
+function ReportRepair({ report, onChange }: { report: Report; onChange: () => void }) {
+  const endpoint = '/api/community/track-reports/' + report.id + '/fixes';
+  const history = useAsync(signal => request<RepairHistory>('GET', endpoint, { signal }), [endpoint]);
+  const [selected, setSelected] = useState<LibrarySong>();
+  const [checking, setChecking] = useState(false);
+  const [result, setResult] = useState('');
+  const [busy, setBusy] = useState(false);
+  const change = async (undo?: number) => {
+    setBusy(true);
+    const updated = await attempt(() => undo
+      ? request('POST', endpoint + '/' + undo + '/undo')
+      : request('POST', endpoint, { json: { track_id: selected?.id } }),
+      undo ? 'Привязка восстановлена' : 'Источник обновлён');
+    setBusy(false);
+    if (updated) {
+      history.reload();
+      setResult('');
+      setSelected(undefined);
+      onChange();
+    }
+  };
+  return <section className="space-y-3 border-l border-line pl-3">
+    <div className="flex flex-wrap items-center gap-2">
+      <Button small busy={checking} onClick={async () => {
+        setChecking(true);
+        setResult(await checkAudio(report.ref));
+        setChecking(false);
+      }}>Проверить аудио</Button>
+      <span className="text-sm text-muted" role="status">{result}</span>
+    </div>
+    {history.loading ? <Loading /> : history.error ? <ErrorState text={history.error} onRetry={() => history.reload()} /> :
+      history.data && <>
+        {history.data.bound.map(row => <p key={row.id} className="text-sm text-muted">
+          Файл в библиотеке · {row.artist} — {row.title}{' '}
+          {row.album_id && <Link to={'/library/album/' + row.album_id} className="text-accent">Открыть альбом</Link>}
+        </p>)}
+        {report.ref.startsWith('dz:') && <>
+          <LibrarySearch onPick={setSelected} disabled={busy} />
+          {selected && <div className="flex flex-wrap items-center gap-2">
+            <p className="text-sm">{selected.artist} — {selected.title}</p>
+            <Button small variant="primary" busy={busy} onClick={() => void change()}>Привязать этот файл</Button>
+          </div>}
+        </>}
+        {!!history.data.fixes.length && <ul aria-label="История привязок" className="divide-y divide-line">
+          {history.data.fixes.map(fix => <li key={fix.id} className="space-y-1 py-2 text-sm">
+            <p className="text-muted">{fmtWhen(fix.created_at)}{fix.undone_at ? ' · Отменено' : ''}</p>
+            {fix.changes.map(row => <p key={row.track_id}>{row.title} · {row.before ?? 'без привязки'} → {row.after ?? 'без привязки'}</p>)}
+            {!fix.undone_at && <Button small disabled={busy} onClick={() => void change(fix.id)}>Отменить привязку</Button>}
+          </li>)}
+        </ul>}
+      </>}
+  </section>;
 }

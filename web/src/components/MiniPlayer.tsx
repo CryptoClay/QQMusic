@@ -16,7 +16,7 @@ import { PlayButton, SeekBar, Transport, VolumeControl } from './PlayerControls'
 import { Cover, IconButton, Sheet, cx } from './ui';
 
 /** One persistent player: opening its queue or lyrics never replaces the audio element. */
-export function MiniPlayer() {
+export function MiniPlayer({ guest = false }: { guest?: boolean }) {
   const track = useListen((s) => s.track);
   const phase = useListen((s) => s.phase);
   const info = useListen((s) => s.info);
@@ -31,7 +31,7 @@ export function MiniPlayer() {
   const suppressClick = useRef(false);
   const desktop = useDesktop();
   const shown = !!track;
-  const preparing = usePreparation(track?.ref, phase === 'resolving' || phase === 'loading');
+  const preparing = usePreparation(track?.public_stream ? undefined : track?.ref, phase === 'resolving' || phase === 'loading');
   useEffect(() => {
     if (!shown) setPanel(null);
   }, [shown]);
@@ -92,7 +92,8 @@ export function MiniPlayer() {
       </span>
     </>
   );
-  const song = (
+  const shared = !!track.public_stream;
+  const song = guest ? <div className="flex min-w-0 flex-1 items-center gap-3">{title}</div> : (
     <Link
       to={STANDALONE ? '/player' : track.album_ref ? `/album/${enc(track.album_ref)}` : '/search'}
       title="Открыть плеер"
@@ -125,7 +126,7 @@ export function MiniPlayer() {
       {title}
     </Link>
   );
-  const like = (
+  const like = !shared && (
     <LikeButton
       songId={info?.nd_song_id}
       refId={track.ref}
@@ -135,7 +136,7 @@ export function MiniPlayer() {
       size={19}
     />
   );
-  const menu = (
+  const menu = !shared && (
     <TrackMenuButton
       track={{ ...track, nd_song_id: info?.nd_song_id }}
       inPlayer
@@ -158,8 +159,8 @@ export function MiniPlayer() {
         aria-label="Прослушивание"
         className={
           desktop
-            ? 'fixed bottom-0 left-[238px] right-0 z-40 px-4 pb-3'
-            : 'fixed inset-x-0 bottom-[calc(var(--tabbar-h)+env(safe-area-inset-bottom))] z-40 mx-auto max-w-2xl px-2 pb-2'
+            ? cx('fixed bottom-0 right-0 z-40 px-4 pb-3', guest ? 'left-0' : 'left-[238px]')
+            : cx('fixed inset-x-0 z-40 mx-auto max-w-2xl px-2 pb-2', guest ? 'bottom-[env(safe-area-inset-bottom)]' : 'bottom-[calc(var(--tabbar-h)+env(safe-area-inset-bottom))]')
         }
       >
         <div
@@ -189,24 +190,24 @@ export function MiniPlayer() {
                     <VolumeControl />
                   </span>
                 </div>
-                <IconButton
+                {!shared && <IconButton
                   icon="lyrics"
                   label="Текст песни"
                   aria-pressed={panel === 'lyrics'}
                   onClick={() => setPanel(panel === 'lyrics' ? null : 'lyrics')}
                   className={cx('!h-9 !w-9', panel === 'lyrics' ? '!text-accent' : '!text-muted')}
                   size={18}
-                />
-                <IconButton
+                />}
+                {!guest && <IconButton
                   icon="queue"
                   label="Очередь воспроизведения"
                   aria-pressed={panel === 'queue'}
                   onClick={() => setPanel(panel === 'queue' ? null : 'queue')}
                   className={cx('!h-9 !w-9', panel === 'queue' ? '!text-accent' : '!text-muted')}
                   size={19}
-                />
+                />}
                 {menu}
-                <DeviceButton />
+                {!guest && <DeviceButton />}
               </div>
             </>
           ) : (
@@ -229,10 +230,10 @@ export function MiniPlayer() {
               </div>
               <div className="flex items-center gap-1 pb-1 pl-3 pr-1">
                 <div className="min-w-0 flex-1"><SeekBar compact /></div>
-                <div className="flex shrink-0 items-center">
-                  <IconButton icon="lyrics" label="Текст песни" size={18} onClick={() => setPanel('lyrics')} />
+                {!guest && <div className="flex shrink-0 items-center">
+                  {!shared && <IconButton icon="lyrics" label="Текст песни" size={18} onClick={() => setPanel('lyrics')} />}
                   <IconButton icon="queue" label="Очередь воспроизведения" size={19} onClick={() => setPanel('queue')} />
-                </div>
+                </div>}
               </div>
             </>
           )}

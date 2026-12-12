@@ -3,7 +3,7 @@ import asyncio
 import shutil
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select, text
 from sqlalchemy.dialects.sqlite import insert
@@ -15,7 +15,7 @@ from app.auth import admin_user, current_user
 from app.budgets import ACTIVE
 from app.config import get_settings
 from app.db import get_session
-from app.models import CommunityPlaylist, DownloadItem, Job, MusicPreferences, MusicRequest, ResumeState, User
+from app.models import CommunityPlaylist, DownloadItem, Job, MusicPreferences, MusicRequest, ResumeState, Track, User
 from app.services import svc
 from app.source_status import reason, snapshot
 
@@ -90,10 +90,27 @@ async def complete_welcome(response: Response, user: User = Depends(current_user
     return {"ok": True}
 
 
+@router.get("/server/audio-sample")
+async def audio_sample(response: Response, user: User = Depends(admin_user),
+                       s: AsyncSession = Depends(get_session, scope="function")):
+    from app.api.library_care import safe_path
+
+    response.headers.update(PRIVATE)
+    rows = (await s.execute(select(Track.nd_song_id, Track.path).where(
+        Track.nd_song_id.is_not(None)).order_by(Track.id.desc()).limit(50))).all()
+    for nd_id, path in rows:
+        try:
+            if await asyncio.to_thread(safe_path(path).is_file):
+                return {"ref": f"nd:{nd_id}", "status": "ready"}
+        except (HTTPException, ValueError, OSError):
+            continue
+    return {"ref": None, "status": "missing_files" if rows else "empty"}
+
+
 @router.get("/server")
 async def server(response: Response, user: User = Depends(admin_user),
                  s: AsyncSession = Depends(get_session, scope="function")):
-    from app.api.system import _navidrome_ok
+    from app.api.system import navidrome_check
 
     response.headers.update(PRIVATE)
     cfg = get_settings()
@@ -110,8 +127,8 @@ async def server(response: Response, user: User = Depends(admin_user),
     jobs = dict((await s.execute(select(Job.status, func.count()).group_by(Job.status))).all())
     failures = list(await s.scalars(select(DownloadItem).where(DownloadItem.status == "failed")
                                     .order_by(DownloadItem.updated_at.desc(), DownloadItem.id.desc()).limit(10)))
-    disk_info, navidrome = await asyncio.gather(asyncio.to_thread(disks), _navidrome_ok())
-    return {"disks": disk_info, "navidrome": navidrome, "downloads": counts, "jobs": jobs,
+    disk_info, navidrome = await asyncio.gather(asyncio.to_thread(disks), navidrome_check())
+    return {"disks": disk_info, "navidrome": navidrome == "ok", "navidrome_check": navidrome, "downloads": counts, "jobs": jobs,
             "active": sum(counts.get(status, 0) for status in ACTIVE),
             "playback": playback_metrics.previous_day(),
             "sources": [{"name": name, **snapshot(name)} for name in svc.providers],

@@ -581,8 +581,9 @@ test('an audio upload shows its effective tags before importing', async ({page})
   const review = page.getByRole('dialog', {name:'Проверка импорта'});
   await expect(review.getByText('Тестовый альбом', {exact:true})).toBeVisible();
   await expect(review.getByText('1. Тестовый исполнитель — Предпросмотр', {exact:true})).toBeVisible();
-  await review.getByRole('button', {name:'Импортировать 1 трек', exact:true}).click();
-  await expect(page.getByRole('heading', {name:'Тестовый альбом', exact:true}).first()).toBeVisible();
+  await review.getByRole('button', {name:'Отправить на проверку', exact:true}).click();
+  await expect(page.getByRole('heading', {name:'Заявки на публикацию'})).toBeVisible();
+  await expect(page.getByText(/^На проверке ·/).first()).toBeVisible();
 });
 
 
@@ -606,8 +607,34 @@ test('sharing a library track copies a guest link without navigating away', asyn
   const guest = await browser.newContext({baseURL: testInfo.project.use.baseURL, viewport: page.viewportSize()});
   try {
     const shared = await guest.newPage();
+    await audioProbe(shared);
+    await shared.addInitScript(() => {
+      const original = HTMLMediaElement.prototype.play;
+      let first = true;
+      HTMLMediaElement.prototype.play = function () {
+        if (first) {
+          first = false;
+          return Promise.reject(new DOMException('Gesture required', 'NotAllowedError'));
+        }
+        return original.call(this);
+      };
+    });
+    const stream = shared.waitForRequest(r => /\/api\/public\/[^/]+\/audio\//.test(new URL(r.url()).pathname));
     await shared.goto(link);
-    await expect(shared.getByRole('button', {name:'Слушать', exact:true})).toBeEnabled();
+    await expect(shared).toHaveURL(/#\/home\?share=/);
+    await expect(shared.getByRole('heading', {name:'Главная'})).toBeVisible();
+    const player = shared.getByRole('region', {name: 'Прослушивание'});
+    await expect(player).toBeVisible();
+    const play = player.getByRole('button', {name:'Слушать', exact:true});
+    await expect(play).toBeEnabled();
+    await play.click();
+    await stream;
+    await expect.poll(async () => (await audioState(shared))?.time ?? 0).toBeGreaterThan(0.3);
+    await expect(shared.getByText('Это снимок выбранной музыки', {exact:false})).toHaveCount(0);
+    await page.goto(link);
+    await expect(page).toHaveURL(/#\/home\?share=/);
+    await expect(page.getByRole('heading', {name:'Твоя частота', exact:true})).toBeVisible();
+    await expect(page.getByRole('region', {name:'Прослушивание'})).toBeVisible();
   } finally {
     await guest.close();
   }
@@ -629,7 +656,7 @@ test('a catalog track link opens the selected recording after sign-in', async ({
   await page.getByRole('button', {name:'Поделиться треком', exact:true}).click();
   await expect(page.getByText('Ссылка скопирована', {exact:true})).toBeVisible();
   const link = await page.evaluate(() => (window as any).__copiedTrackLink as string);
-  expect(link).toContain('/#/listen-track/dz%3A1458?');
+  expect(link).toContain('/#/home?track=dz%3A1458');
   const context = await browser.newContext({baseURL: testInfo.project.use.baseURL, viewport: page.viewportSize()});
   try {
     const shared = await context.newPage();
@@ -640,11 +667,11 @@ test('a catalog track link opens the selected recording after sign-in', async ({
     await expect(shared.getByText('Войдите, чтобы послушать «Избранное №1458»')).toBeVisible();
     await shared.getByRole('textbox', {name:'Имя или почта'}).fill('listener');
     await shared.getByRole('textbox', {name:'Пароль', exact:true}).fill('test');
-    await shared.getByRole('button', {name:'Войти', exact:true}).click();
-    await expect(shared.getByRole('heading', {name:'Избранное №1458', exact:true})).toBeVisible();
     const stream = shared.waitForRequest(r => new URL(r.url()).pathname === '/api/listen/stream'
       && new URL(r.url()).searchParams.get('ref') === 'dz:1458');
-    await shared.getByRole('button', {name:'Слушать', exact:true}).click();
+    await shared.getByRole('button', {name:'Войти', exact:true}).click();
+    await expect(shared).toHaveURL(/#\/home\?track=/);
+    await expect(shared.getByRole('region', {name:'Прослушивание'}).getByText('Избранное №1458', {exact:true})).toBeVisible();
     await stream;
   } finally {
     await context.close();

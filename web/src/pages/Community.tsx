@@ -3,6 +3,9 @@ import { api, request, withQuery } from '../api/client';
 import { Button, Empty, ErrorState, Field, Loading, Notice, PageHeader } from '../components/ui';
 import {
   community,
+  playlistCategories,
+  type PlaylistCategory,
+  type PublishedPlaylists,
   type Collection,
   type Group,
   type Inbox,
@@ -18,7 +21,8 @@ import { useAsync, useDebounced } from '../lib/hooks';
 import { listenAll, resumeRemote } from '../lib/listen';
 import { Link, navigate } from '../lib/router';
 import { useSession } from '../lib/session';
-import { attempt, confirmDialog } from '../lib/ui';
+import { copyText } from '../lib/share';
+import { attempt, confirmDialog, toast } from '../lib/ui';
 
 const LINKS = [
   ['/requests', 'Заявки на музыку', 'Попросить трек или альбом и узнать, когда он готов'],
@@ -331,19 +335,35 @@ export function LibrarySearch({
 
 export function PublishedPlaylistsPage() {
   const [before, setBefore] = useState<number>();
-  const res = useAsync(signal => community<{ items: {
-    id: number; name: string; description: string; track_count: number;
-  }[]; next: number | null }>(withQuery('/published-playlists', { before }), signal), [before]);
+  const [search, setSearch] = useState('');
+  const [category, setCategory] = useState('');
+  const q = useDebounced(search.trim(), 250);
+  const res = useAsync(signal => community<PublishedPlaylists>(
+    withQuery('/published-playlists', { before, q, category }), signal), [before, q, category]);
   return <div className="mx-auto max-w-5xl pb-8">
     <PageHeader title="Подборки для всех" back="/community" />
     <div className="space-y-3 px-4">
+      <div className="grid gap-3 sm:grid-cols-[2fr_1fr]">
+        <Field label="Поиск по названию и описанию">
+          <input type="search" className="input" value={search} maxLength={200}
+            onChange={event => { setSearch(event.target.value); setBefore(undefined); }} />
+        </Field>
+        <Field label="Категория">
+          <select className="input" value={category} onChange={event => {
+            setCategory(event.target.value); setBefore(undefined);
+          }}>
+            <option value="">Все категории</option>
+            {Object.entries(playlistCategories).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          </select>
+        </Field>
+      </div>
       {res.loading ? <Loading /> : res.error ? <ErrorState text={res.error} onRetry={() => res.reload()} /> :
-        !res.data?.items.length ? <Empty icon="playlist" title="Опубликованных подборок пока нет" /> :
+        !res.data?.items.length ? <Empty icon="playlist" title={q || category ? 'Подборки не найдены' : 'Опубликованных подборок пока нет'} /> :
           <ul className="divide-y divide-line">{res.data.items.map(p => <li key={p.id}>
             <Link to={`/community-playlist/${p.id}`} className="block rounded-xl px-3 py-4 hover:bg-hover">
               <p className="break-words font-semibold">{p.name}</p>
               {p.description && <p className="mt-1 whitespace-pre-wrap break-words text-sm text-muted">{p.description}</p>}
-              <p className="mt-1 text-xs text-muted">Треков {p.track_count}</p>
+              <p className="mt-1 text-xs text-muted">{playlistCategories[p.category ?? "general"]} · Треков {p.track_count}</p>
             </Link>
           </li>)}</ul>}
       <div className="flex gap-2">
@@ -442,6 +462,9 @@ export function CommunityPlaylistPage({ id }: { id: number }) {
     [role, setRole] = useState('listener');
   const [rename, setRename] = useState('');
   const [description, setDescription] = useState('');
+  const [category, setCategory] = useState<PlaylistCategory>('general');
+  const [manualLink, setManualLink] = useState('');
+  useEffect(() => setCategory(res.data?.category ?? 'general'), [res.data?.category]);
   useEffect(() => setDescription(res.data?.description ?? ''), [res.data?.description]);
   useEffect(() => setRename(res.data?.name ?? ''), [res.data?.name]);
   useHubEvent('community', () => res.reload(true));
@@ -499,12 +522,17 @@ export function CommunityPlaylistPage({ id }: { id: number }) {
                 <Field label="Описание подборки">
                   <textarea className="input" rows={2} maxLength={1000} value={description} onChange={e => setDescription(e.target.value)} />
                 </Field>
+                <Field label="Категория подборки">
+                  <select className="input" value={category} onChange={e => setCategory(e.target.value as PlaylistCategory)}>
+                    {Object.entries(playlistCategories).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                  </select>
+                </Field>
                 <div className="flex flex-wrap gap-2">
                   <Button small disabled={busy || (!p.published && !p.items.length)} onClick={() => void save({
-                    published: !p.published, description: description.trim(),
+                    published: !p.published, description: description.trim(), category,
                   })}>{p.published ? 'Снять с публикации' : 'Опубликовать для всех'}</Button>
-                  {p.published && <Button small disabled={busy || description.trim() === p.description}
-                    onClick={() => void save({ description: description.trim() })}>Сохранить описание</Button>}
+                  {p.published && <Button small disabled={busy || (description.trim() === p.description && category === p.category)}
+                    onClick={() => void save({ description: description.trim(), category })}>Сохранить данные</Button>}
                   {p.published && <Link className="self-center text-sm text-accent" to="/published-playlists">Подборки для всех</Link>}
                 </div>
               </section>}
@@ -520,15 +548,25 @@ export function CommunityPlaylistPage({ id }: { id: number }) {
                 >
                   Слушать
                 </Button>
-                {p.role === 'owner' ? (
+                {p.published && !p.archived && <Button onClick={async () => {
+                  const link = window.location.origin + '/#/community-playlist/' + p.id;
+                  if (await copyText(link)) {
+                    setManualLink('');
+                    toast('Ссылка скопирована', 'success');
+                  } else setManualLink(link);
+                }}>Скопировать ссылку</Button>}
+                {p.role === 'owner' && !p.published ? (
                   <Button onClick={() => navigate(`/shares?collection=${p.id}`)}>Поделиться</Button>
-                ) : p.published && <Button busy={busy} onClick={async () => {
+                ) : p.published && p.role !== 'owner' && <Button busy={busy} onClick={async () => {
                   setBusy(true);
                   const copy = await attempt(() => request<{ id: number }>('POST', `/api/community/published-playlists/${p.id}/save`), 'Подборка сохранена');
                   setBusy(false);
                   if (copy) navigate(`/community-playlist/${copy.id}`);
                 }}>Сохранить себе</Button>}
               </div>
+              {p.published && manualLink && <Field label="Ссылка на подборку">
+                <input className="input" readOnly value={manualLink} onFocus={event => event.currentTarget.select()} />
+              </Field>}
               {p.role !== 'listener' && !p.archived && (
                 <LibrarySearch
                   disabled={busy || p.items.length >= 500}

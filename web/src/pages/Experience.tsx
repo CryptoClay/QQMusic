@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { request } from '../api/client';
+import { checkAudio } from '../lib/audioCheck';
+import { ApiError, request, withRequestTimeout } from '../api/client';
 import { Button, ErrorState, PageHeader, SectionTitle, Spinner } from '../components/ui';
 import { useAsync } from '../lib/hooks';
 import { Link, navigate } from '../lib/router';
@@ -101,8 +102,14 @@ export function InstallPage() {
   );
 }
 
+const navidromeLabels = {
+  ok: 'доступен', auth: 'отклонил учётные данные Hub', timeout: 'не ответил за 5 секунд',
+  network: 'Hub не смог подключиться', http: 'вернул ошибку HTTP', error: 'некорректный ответ',
+};
+
 interface ServerOverview {
   navidrome: boolean;
+  navidrome_check?: keyof typeof navidromeLabels;
   disks: { name: string; total: number | null; used: number | null; free: number | null }[];
   downloads: Record<string, number>;
   jobs: Record<string, number>;
@@ -124,6 +131,22 @@ export function ServerPage() {
     return () => window.clearInterval(timer);
   }, [res.reload]);
   const d = res.data;
+  const [checking, setChecking] = useState(false);
+  const [audio, setAudio] = useState('');
+  const runCheck = async () => {
+    setChecking(true);
+    try {
+      const sample = await withRequestTimeout(8000, signal => request<{ ref: string | null; status: string }>(
+        'GET', '/api/experience/server/audio-sample', { signal },
+      ));
+      setAudio(sample.ref ? await checkAudio(sample.ref, true) : sample.status === 'empty'
+        ? 'В библиотеке Hub нет треков, проиндексированных Navidrome'
+        : 'Среди 50 последних проиндексированных треков нет доступных файлов');
+    } catch (error) {
+      setAudio(error instanceof ApiError ? 'Hub вернул ошибку при выборе файла (HTTP ' + error.status + ')' :
+        'Hub не ответил на запрос проверки');
+    } finally { setChecking(false); }
+  };
   return (
     <div className="pb-6">
       <PageHeader
@@ -145,8 +168,12 @@ export function ServerPage() {
         d && (
           <>
             <p className="px-4 pb-4 text-sm text-muted">
-              Hub отвечает · Navidrome: {d.navidrome ? 'доступен' : 'не отвечает'}
+              Hub отвечает · Navidrome: {navidromeLabels[d.navidrome_check ?? (d.navidrome ? 'ok' : 'error')]}
             </p>
+            <div className="flex flex-wrap items-center gap-3 px-4 pb-4">
+              <Button small busy={checking} onClick={() => void runCheck()}>Проверить локальное аудио</Button>
+              <p className="text-sm text-muted" role="status">{audio}</p>
+            </div>
             <div className="grid gap-3 px-4 sm:grid-cols-2">
               {d.disks.map((disk) => (
                 <section key={disk.name} className="rounded-xl border border-line bg-surface p-4">

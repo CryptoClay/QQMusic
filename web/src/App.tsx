@@ -5,7 +5,7 @@ import { MetadataPage } from './pages/Metadata';
 import { NetworkStatus } from './components/NetworkStatus';
 import { WelcomePage, InstallPage, ServerPage } from './pages/Experience';
 import { setListeningAccount } from './lib/plays';
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ApiError, UNAUTHORIZED_EVENT, api, errorMessage, invalidateCache } from './api/client';
 import type { MeOut } from './api/types';
 import { MiniPlayer, PlayerSpacer } from './components/MiniPlayer';
@@ -13,16 +13,16 @@ import { Overlays } from './components/Overlays';
 import { TabBar, type Tab } from './components/TabBar';
 import { DesktopShell } from './components/DesktopShell';
 import { useDesktop } from './lib/desktop';
-import { ErrorState, Spinner, cx } from './components/ui';
+import { Button, ErrorState, PageHeader, Spinner, cx } from './components/ui';
 import { STANDALONE } from './lib/embedded';
 import { hubEvents } from './lib/events';
-import { restoreListening, stopListening } from './lib/listen';
+import { listenAll, restoreListening, stopListening } from './lib/listen';
 import { restoreWave } from './lib/wave';
 import { restoreMusic } from './lib/music';
 import { resetStars } from './lib/stars';
 import { startNotificationWatcher, stopNotificationWatcher } from './lib/notify';
 import { SessionContext } from './lib/session';
-import { matchPath, navigate, useRoute, type Route } from './lib/router';
+import { matchPath, navigate, parseHash, useRoute, type Route } from './lib/router';
 import { AdminPage } from './pages/Admin';
 import { ReportTrackPage, TrackReportsPage } from './pages/TrackReports';
 import { AdminUserPage } from './pages/AdminUser';
@@ -44,13 +44,13 @@ import { NextcloudPage } from './pages/Nextcloud';
 import { LibraryHealthPage } from './pages/LibraryHealth';
 import { CommunityPage, RequestsPage, InboxPage, CommunityPlaylistsPage, CommunityPlaylistPage, PublishedPlaylistsPage, ResumePage, VersionsPage, LimitsPage, SharesPage } from './pages/Community';
 import { CommunitySync } from './lib/community';
-import { PublicSharePage, LinkedTrackPage } from './pages/PublicShare';
+import { SharedPlayback, linkedTrack } from './pages/PublicShare';
 import { SourcesPage } from './pages/Sources';
 import { PlayerPage } from './pages/Player';
 import { PlaylistsPage } from './pages/Playlists';
 import { SearchPage, searchTab } from './pages/Search';
 import { SharePage } from './pages/Share';
-import { UploadPage } from './pages/Upload';
+import { UploadModerationPage, UploadPage } from './pages/Upload';
 
 type RouteDef = [pattern: string, tab: Tab | null, render: (p: Record<string, string>, r: Route) => ReactNode];
 
@@ -106,8 +106,7 @@ const ROUTES: RouteDef[] = [
   ['/music-settings', 'more', () => <MusicSettingsPage />],
   ['/notes', 'library', () => <NotesPage />],
   ['/recap', 'more', () => <RecapPage />],
-  ['/listen-track/:ref', 'library', (p, r) => <LinkedTrackPage key={r.full} refId={p.ref}
-    title={r.query.get('title') ?? ''} artist={r.query.get('artist') ?? ''} duration={r.query.get('duration')} />],
+
   ['/track/:ref', 'library', (p,r) => <TrackDetailsPage key={p.ref} refId={p.ref} title={r.query.get('title')??''} artist={r.query.get('artist')??''} />],
   ['/nextcloud', 'library', () => <NextcloudPage />],
   ['/sources', 'more', () => <SourcesPage />],
@@ -119,6 +118,7 @@ const ROUTES: RouteDef[] = [
   ['/published-playlists', 'library', () => <PublishedPlaylistsPage />],
   ['/report-track', 'more', (_, r) => <ReportTrackPage key={r.full} refId={r.query.get('ref') ?? ''}
     title={r.query.get('title') ?? ''} artist={r.query.get('artist') ?? ''} />],
+  ['/admin/uploads', 'more', () => <UploadModerationPage />],
   ['/admin/track-reports', 'more', () => <TrackReportsPage />],
   ['/community-playlists', 'library', (_, r) => <CommunityPlaylistsPage key={r.full}
     initialSource={r.query.get('source') ?? ''} initialName={r.query.get('name') ?? ''} />],
@@ -144,14 +144,27 @@ function resolve(route: Route): { tab: Tab | null; node: ReactNode } | null {
 
 export function App() {
   const route = useRoute();
-  const token = /^\/s\/([A-Za-z0-9_-]{32,100})$/.exec(route.path)?.[1];
-  return token ? <><PublicSharePage key={token} token={token}/><Overlays/></> : <PrivateApp/>;
+  const oldShare = /^\/s\/([A-Za-z0-9_-]{32,100})$/.exec(route.path)?.[1];
+  const oldTrack = matchPath('/listen-track/:ref', route.path)?.ref;
+  const token = oldShare ?? (route.path === '/home' ? route.query.get('share') : null);
+  const validToken = token && /^[A-Za-z0-9_-]{32,100}$/.test(token) ? token : undefined;
+  useEffect(() => {
+    if (oldShare) navigate('/home?share=' + oldShare, { replace: true });
+    else if (oldTrack) {
+      const query = new URLSearchParams(route.query);
+      query.set('track', oldTrack);
+      navigate('/home?' + query, { replace: true });
+    }
+  }, [oldShare, oldTrack, route.query]);
+  return <PrivateApp route={route} token={validToken} routeRedirecting={!!(oldShare || oldTrack)} />;
 }
 
-function PrivateApp() {
+function PrivateApp({ route, token, routeRedirecting }: { route: Route; token?: string; routeRedirecting: boolean }) {
   const [me, setMe] = useState<MeOut | null | undefined>(undefined);
   const [bootError, setBootError] = useState<string>();
-  const route = useRoute();
+  const [signIn, setSignIn] = useState(false);
+  const launched = useRef('');
+  const queueKey = token ?? '';
   const desktop = useDesktop();
   const desktopShell = desktop && !!me && route.path !== '/player';
 
@@ -178,6 +191,7 @@ function PrivateApp() {
   }, []);
 
   useEffect(boot, [boot]);
+  useEffect(() => { setSignIn(false); }, [token]);
 
   useEffect(() => {
     const account = me?.id ?? null;
@@ -207,12 +221,22 @@ function PrivateApp() {
   }, [me]);
 
   // Unknown or empty route → the start screen.
-  const resolved = resolve(route);
+  const trackFromLink = route.path === '/home' && !token ? linkedTrack(route.query) : null;
+  const resolved = !STANDALONE && route.path === '/home' && (token || trackFromLink)
+    ? { tab: null, node: <HomePage /> } : resolve(route);
   // Each tab remembers where you were (Spotify-like); tapping the active tab goes to its root.
   if (resolved?.tab) lastByTab[resolved.tab] = route.full;
   useEffect(() => {
-    if (me && !resolved) navigate(START, { replace: true });
-  }, [me, resolved]);
+    if (me && !resolved && !routeRedirecting && parseHash(window.location.hash).full === route.full) {
+      navigate(START, { replace: true });
+    }
+  }, [me, resolved, route.full, routeRedirecting]);
+
+  useEffect(() => {
+    if (routeRedirecting || !me || !trackFromLink || launched.current === route.full) return;
+    launched.current = route.full;
+    listenAll([trackFromLink], { context: 'other' });
+  }, [me, route.full, routeRedirecting, trackFromLink]);
 
   const logout = useCallback(async () => {
     try {
@@ -244,10 +268,19 @@ function PrivateApp() {
   }
 
   if (me === null) {
+    if (token && !signIn) return <>
+      <main className="mx-auto min-h-dvh max-w-2xl">
+        <PageHeader title="Главная" right={<Button small onClick={() => setSignIn(true)}>Войти</Button>} />
+        <SharedPlayback key={queueKey} token={token} onSignIn={() => setSignIn(true)} />
+        <PlayerSpacer />
+      </main>
+      <MiniPlayer guest />
+      <Overlays />
+    </>;
     return (
       <>
         <LoginPage onLogin={setMe}
-          trackTitle={route.path.startsWith('/listen-track/') ? route.query.get('title')?.slice(0, 512) : undefined} />
+          trackTitle={linkedTrack(route.query)?.title} />
         <Overlays />
       </>
     );
@@ -265,11 +298,11 @@ function PrivateApp() {
       <NetworkStatus />
       {desktopShell ? (
         <DesktopShell me={me} active={resolved?.tab ?? null}>
-          <main id="desktop-main" tabIndex={-1} className={cx('mx-auto min-h-dvh w-full px-4 pb-8', wide ? 'max-w-[1480px]' : 'max-w-[1280px]')}><MotionSurface page={route.path}>{resolved?.node}</MotionSurface><PlayerSpacer /></main>
+          <main id="desktop-main" tabIndex={-1} className={cx('mx-auto min-h-dvh w-full px-4 pb-8', wide ? 'max-w-[1480px]' : 'max-w-[1280px]')}><MotionSurface page={route.path}>{token && <SharedPlayback key={queueKey} token={token} />}{resolved?.node}</MotionSurface><PlayerSpacer /></main>
         </DesktopShell>
       ) : (
         <main className={cx('mx-auto min-h-dvh', fullPlayer ? 'max-w-none' : wide ? 'max-w-6xl' : 'max-w-2xl', !fullPlayer && 'pb-[calc(var(--tabbar-h)+16px+env(safe-area-inset-bottom))]')}>
-          <MotionSurface page={route.path}>{resolved?.node}</MotionSurface>
+          <MotionSurface page={route.path}>{token && <SharedPlayback key={queueKey} token={token} />}{resolved?.node}</MotionSurface>
           {!fullPlayer && <PlayerSpacer />}
         </main>
       )}

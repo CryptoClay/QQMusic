@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
-from sqlalchemy import func, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import admin_user, current_user, user_navidrome
@@ -12,7 +12,7 @@ from app.community import community_changed, message, reconcile_requests
 from app.db import get_session
 from app.jobs.downloads import create_items
 from app.jobs.queue import enqueue, notify
-from app.models import CommunityPlaylist, DownloadBatch, InboxMessage, MusicRequest, ShareLink, Track, TrackReport, User, utcnow
+from app.models import CommunityPlaylist, DownloadBatch, InboxMessage, MusicRequest, ShareLink, Track, TrackReport, TrackReportFix, User, utcnow
 from app.providers.base import TrackQuery
 
 router = APIRouter(prefix="/api/community", tags=["community"])
@@ -198,10 +198,103 @@ async def track_reports(response: Response, status: Literal["open", "fixed", "di
 @router.patch("/track-reports/{report_id}")
 async def review_track_report(report_id: int, body: ReportDecision, user: User = Depends(admin_user),
                               s: AsyncSession = Depends(get_session, scope="function")):
+    report = await report_for(s, report_id)
+    report.status = body.status
+    return {"ok": True}
+
+
+async def report_for(s, report_id):
     report = await s.get(TrackReport, report_id)
     if report is None:
         raise HTTPException(404, "Сообщение не найдено")
-    report.status = body.status
+    return report
+
+
+class ReportFixIn(BaseModel):
+    track_id: int = Field(gt=0)
+
+
+@router.get("/track-reports/{report_id}/fixes")
+async def track_report_fixes(report_id: int, response: Response, user: User = Depends(admin_user),
+                             s: AsyncSession = Depends(get_session, scope="function")):
+    response.headers.update(PRIVATE)
+    report = await report_for(s, report_id)
+    ns, key = report.ref.split(":", 1)
+    field = Track.nd_song_id if ns == "nd" else Track.deezer_track_id
+    bound = (await s.execute(select(Track.id, Track.album_id, Track.artist, Track.title)
+             .where(field == key).limit(20))).mappings().all() if ns in ("nd", "dz") else []
+    fixes = (await s.scalars(select(TrackReportFix).where(TrackReportFix.report_id == report_id)
+                             .order_by(TrackReportFix.id.desc()).limit(30))).all()
+    return {"bound": [dict(row) for row in bound], "fixes": [
+        {"id": fix.id, "changes": fix.changes, "created_at": fix.created_at, "undone_at": fix.undone_at}
+        for fix in fixes]}
+
+
+@router.post("/track-reports/{report_id}/fixes")
+async def fix_track_report(report_id: int, body: ReportFixIn, user: User = Depends(admin_user),
+                           s: AsyncSession = Depends(get_session, scope="function")):
+    from app.api.library_care import safe_path
+    from app.library.catalog_link import validate_catalog_link
+    from app.library.importer import begin_library_write
+    from app.listen import invalidate_choices
+
+    report = await report_for(s, report_id)
+    if not report.ref.startswith("dz:"):
+        raise HTTPException(422, "Можно исправить привязку только записи Deezer")
+    track = await s.get(Track, body.track_id)
+    if not track:
+        raise HTTPException(404, "Трек не найден")
+    meta = track.artist, track.title, track.duration_s
+    key = await validate_catalog_link(report.ref, *meta)
+    await begin_library_write(s)
+    await s.refresh(track)
+    await s.refresh(report)
+    if (track.artist, track.title, track.duration_s) != meta:
+        raise HTTPException(409, "Данные трека изменились. Повторите проверку")
+    if not safe_path(track.path).is_file():
+        raise HTTPException(404, "Файл трека отсутствует")
+    prior = list(await s.scalars(select(Track).where(Track.deezer_track_id == key, Track.id != track.id)))
+    if not prior and track.deezer_track_id == key:
+        raise HTTPException(409, "Этот файл уже привязан")
+    changes = [{"track_id": row.id, "title": row.title, "before": key, "after": None} for row in prior]
+    changes.append({"track_id": track.id, "title": track.title, "before": track.deezer_track_id, "after": key})
+    refs = {f"dz:{value}" for value in (key, track.deezer_track_id) if value}
+    for row in prior:
+        row.deezer_track_id = None
+    track.deezer_track_id = key
+    s.add(TrackReportFix(report_id=report.id, admin_id=user.id, changes=changes))
+    report.status = "fixed"
+    await s.commit()
+    await invalidate_choices(refs)
+    return {"ok": True}
+
+
+@router.post("/track-reports/{report_id}/fixes/{fix_id}/undo")
+async def undo_track_fix(report_id: int, fix_id: int, user: User = Depends(admin_user),
+                         s: AsyncSession = Depends(get_session, scope="function")):
+    from app.library.importer import begin_library_write
+    from app.listen import invalidate_choices
+
+    await begin_library_write(s)
+    fix = await s.get(TrackReportFix, fix_id)
+    if not fix or fix.report_id != report_id:
+        raise HTTPException(404, "Исправление не найдено")
+    if fix.undone_at:
+        raise HTTPException(409, "Исправление уже отменено")
+    ids = {change["track_id"] for change in fix.changes}
+    keys = {change[field] for change in fix.changes for field in ("before", "after") if change[field]}
+    rows = {row.id: row for row in await s.scalars(select(Track).where(Track.id.in_(ids)))}
+    conflicts = await s.scalar(select(Track.id).where(Track.deezer_track_id.in_(keys), Track.id.not_in(ids)).limit(1))
+    if conflicts is not None or any(change["track_id"] not in rows or
+           rows[change["track_id"]].deezer_track_id != change["after"] for change in fix.changes):
+        raise HTTPException(409, "Привязки изменились после исправления")
+    for change in fix.changes:
+        rows[change["track_id"]].deezer_track_id = change["before"]
+    fix.undone_at, fix.undone_by = utcnow(), user.id
+    report = await report_for(s, report_id)
+    report.status = "open"
+    await s.commit()
+    await invalidate_choices({f"dz:{key}" for key in keys})
     return {"ok": True}
 
 
@@ -218,6 +311,9 @@ class CollectionIn(BaseModel):
     nd_playlist_id: str | None = Field(default=None, max_length=100)
 
 
+PlaylistCategory = Literal["general", "rock", "rap", "pop", "electronic", "mood"]
+
+
 class CollectionPatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
     revision: int = Field(ge=1)
@@ -228,6 +324,7 @@ class CollectionPatch(BaseModel):
     archived: bool | None = None
     published: bool | None = None
     description: str | None = Field(default=None, max_length=1000)
+    category: PlaylistCategory | None = None
 
 
 def role_of(collection, user):
@@ -246,7 +343,7 @@ async def collection_out(s, row, user):
     names = dict((await s.execute(select(User.id, User.nd_username).where(User.id.in_(ids)))).all())
     return {"id": row.id, "name": row.name, "owner_id": row.owner_id, "role": role_of(row, user),
             "revision": row.revision, "archived": row.archived, "items": row.items_json,
-            "published": row.published, "description": row.description,
+            "published": row.published, "description": row.description, "category": row.category,
             "updated_at": row.updated_at,
             "members": [{"id": uid, "username": names.get(uid, "Удалённый аккаунт"),
                          "role": "owner" if uid == row.owner_id else row.members_json[str(uid)]} for uid in sorted(ids)]}
@@ -281,7 +378,7 @@ async def new_collection(body: CollectionIn, user: User = Depends(current_user),
             raise HTTPException(422, "Не более 500 треков")
         items = [SongIn(ref="nd:" + t["id"], title=t.get("title") or "Трек", artist=t.get("artist") or "Неизвестный исполнитель",
                         duration_s=t.get("duration")).model_dump() for t in source.get("entry", [])]
-    row = CommunityPlaylist(owner_id=user.id, name=body.name, items_json=items)
+    row = CommunityPlaylist(owner_id=user.id, name=body.name, items_json=items, discovery_text=body.name.casefold())
     s.add(row)
     await s.flush()
     return await collection_out(s, row, user)
@@ -289,17 +386,26 @@ async def new_collection(body: CollectionIn, user: User = Depends(current_user),
 
 @router.get("/published-playlists")
 async def published_playlists(response: Response, before: int | None = Query(default=None, gt=0),
-                              user: User = Depends(current_user),
+                              q: str = Query(default="", max_length=200), category: PlaylistCategory | None = None,
+                              limit: int = Query(default=30, ge=1, le=30), user: User = Depends(current_user),
                               s: AsyncSession = Depends(get_session, scope="function")):
     response.headers.update(PRIVATE)
     stmt = select(CommunityPlaylist).where(CommunityPlaylist.published.is_(True),
                                            CommunityPlaylist.archived.is_(False))
+    published_at = func.coalesce(CommunityPlaylist.published_at, CommunityPlaylist.updated_at)
     if before is not None:
-        stmt = stmt.where(CommunityPlaylist.id < before)
-    rows = (await s.scalars(stmt.order_by(CommunityPlaylist.id.desc()).limit(31))).all()
+        cutoff = await s.scalar(select(published_at).where(CommunityPlaylist.id == before))
+        if cutoff is None:
+            raise HTTPException(404, "Страница подборок больше недоступна")
+        stmt = stmt.where(or_(published_at < cutoff, and_(published_at == cutoff, CommunityPlaylist.id < before)))
+    for term in q.casefold().split():
+        stmt = stmt.where(CommunityPlaylist.discovery_text.contains(term, autoescape=True))
+    if category:
+        stmt = stmt.where(CommunityPlaylist.category == category)
+    rows = (await s.scalars(stmt.order_by(published_at.desc(), CommunityPlaylist.id.desc()).limit(limit + 1))).all()
     return {"items": [{"id": row.id, "name": row.name, "description": row.description,
-                       "track_count": len(row.items_json)} for row in rows[:30]],
-            "next": rows[29].id if len(rows) > 30 else None}
+                       "category": row.category, "track_count": len(row.items_json)} for row in rows[:limit]],
+            "next": rows[limit - 1].id if len(rows) > limit else None}
 
 
 @router.post("/published-playlists/{collection_id}/save")
@@ -319,7 +425,8 @@ async def save_public_playlist(collection_id: int, user: User = Depends(current_
     if count >= 100:
         raise HTTPException(409, "Не более 100 совместных плейлистов")
     row = CommunityPlaylist(owner_id=user.id, name=source.name, description=source.description,
-                            items_json=source.items_json, saved_from_id=source.id)
+                            items_json=source.items_json, saved_from_id=source.id,
+                            category=source.category, discovery_text=source.discovery_text)
     s.add(row)
     await s.flush()
     return {"id": row.id}
@@ -335,7 +442,7 @@ async def get_collection(collection_id: int, response: Response, user: User = De
     if not row or not row.published or row.archived:
         raise HTTPException(404, "Плейлист не найден")
     return {"id": row.id, "name": row.name, "revision": row.revision, "archived": False,
-            "published": True, "description": row.description, "items": row.items_json,
+            "published": True, "description": row.description, "category": row.category, "items": row.items_json,
             "members": [], "owner_id": None, "role": "listener", "public_view": True}
 
 
@@ -344,7 +451,7 @@ async def patch_collection(collection_id: int, body: CollectionPatch, user: User
                            s: AsyncSession = Depends(get_session, scope="function")):
     row = await collection_for(s, collection_id, user)
     role = role_of(row, user)
-    owner_only = any(value is not None for value in (body.username, body.archived, body.published, body.description))
+    owner_only = any(value is not None for value in (body.username, body.archived, body.published, body.description, body.category))
     if role == "listener" or (owner_only and role != "owner"):
         raise HTTPException(403, "Недостаточно прав для изменения плейлиста")
     if row.archived and not (role == "owner" and body.archived is False):
@@ -358,10 +465,16 @@ async def patch_collection(collection_id: int, body: CollectionPatch, user: User
         if body.published and not values.get("items_json", row.items_json):
             raise HTTPException(422, "Добавьте хотя бы один трек в подборку")
         values["published"] = body.published
+        if body.published and not row.published:
+            values["published_at"] = values["updated_at"]
     elif body.items == []:
         values["published"] = False
     if body.description is not None:
         values["description"] = body.description.strip()
+    if body.name is not None or body.description is not None:
+        values["discovery_text"] = f'{values.get("name", row.name)}\n{values.get("description", row.description)}'.casefold()
+    if body.category is not None:
+        values["category"] = body.category
     if body.archived is not None:
         values["archived"] = body.archived
         if body.archived:

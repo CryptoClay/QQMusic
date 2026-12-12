@@ -62,7 +62,7 @@ async def smoke_test_providers() -> dict[str, str]:
 
 async def run_daily() -> None:
     from app.accounts import purge_email_codes
-    from app.api.uploads import purge_stale_uploads
+    from app.api.uploads import cleanup_uploads
     from app.catalog.cache import cache_purge_expired
     from app.library.editor import purge_trash
 
@@ -74,7 +74,7 @@ async def run_daily() -> None:
         log.exception("hub db backup failed")
     try:
         n = await asyncio.to_thread(purge_trash, cfg.library.trash_days)
-        m = await asyncio.to_thread(purge_stale_uploads)
+        m = await cleanup_uploads()
         c = await cache_purge_expired()
         e = await purge_email_codes()
         log.info("housekeeping: trash dirs %s, stale uploads %s, cache rows %s, email codes %s removed", n, m, c, e)

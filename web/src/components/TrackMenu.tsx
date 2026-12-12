@@ -117,10 +117,10 @@ function TrackMenu({ track, extra, inPlayer, onClose }: { track: MenuTrack; extr
   };
   const share = async () => {
     if (!shareRef || sharing) return;
-    const params = new URLSearchParams({ title: track.title, artist: track.artist });
+    const params = new URLSearchParams({ track: shareRef, title: track.title, artist: track.artist });
     const duration = track.listen?.duration_s;
     if (duration) params.set('duration', String(duration));
-    let url = `/#/listen-track/${enc(shareRef)}?${params}`;
+    let url = '/#/home?' + params;
     const localRef = track.nd_song_id ? `nd:${track.nd_song_id}` : shareRef.startsWith('nd:') ? shareRef : null;
     setSharing(true);
     try {

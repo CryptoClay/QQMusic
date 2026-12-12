@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { api, errorMessage, libraryCoverUrl, request, uploadCoverUrl } from '../api/client';
+import { api, errorMessage, libraryCoverUrl, request, uploadCoverUrl, withQuery } from '../api/client';
 import type { LibAlbumOut, ReleaseType, UploadCommitIn, UploadOut, UploadTrackIn } from '../api/types';
 import { Icon } from '../components/Icon';
 import { CatalogLinkPicker } from '../components/CatalogLinkPicker';
 import { AlbumPicker, PlaylistPicker, type PlaylistPick } from '../components/pickers';
 import { Button, Checkbox, Cover, ErrorState, Field, IconButton, Loading, Notice, PageHeader, ProgressBar, Radio, SectionTitle, Sheet, cx } from '../components/ui';
-import { fmtDuration, fmtSize, stripExt, toIntOrNull, tracksWord } from '../lib/format';
+import { fmtDuration, fmtSize, fmtWhen, stripExt, toIntOrNull, tracksWord } from '../lib/format';
 import { useAsync } from '../lib/hooks';
-import { navigate } from '../lib/router';
+import { Link, navigate } from '../lib/router';
+import { useSession } from '../lib/session';
 import { attempt, confirmDialog, toast } from '../lib/ui';
 import { ReleaseTypeSelect } from './Library';
 
@@ -45,7 +46,7 @@ interface UploadReview {
   year?: number | null;
   genre?: string | null;
   release_type?: ReleaseType | null;
-  tracks: { id: number; artist: string; title: string; track_no: number; disc_no: number; duplicate: boolean }[];
+  tracks: { id: number; artist: string; title: string; track_no: number; disc_no: number; duplicate: boolean; filename?: string; duration_s?: number }[];
   suggestion?: { id: number; title: string; album_artist: string } | null;
 }
 
@@ -63,7 +64,21 @@ function rowFromUpload(u: UploadOut): RowState {
   };
 }
 
+type SubmissionStatus = 'pending' | 'published' | 'rejected';
+interface Submission {
+  id: number;
+  status: SubmissionStatus;
+  note: string;
+  title: string;
+  created_at: string;
+  album_id: number | null;
+  count: number;
+}
+const submissionLabels = { pending: 'На проверке', published: 'Опубликовано', rejected: 'Отклонено' };
+
 export function UploadPage() {
+  const { me } = useSession();
+  const submissions = useAsync(signal => request<Submission[]>('GET', '/api/uploads/submissions', { signal }), [], !me.is_admin);
   const pendingRes = useAsync((s) => api.uploads('uploaded', s), []);
   const [uploads, setUploads] = useState<UploadOut[]>([]);
   const [rows, setRows] = useState<Record<number, RowState>>({});
@@ -221,6 +236,15 @@ export function UploadPage() {
     const res = await attempt(() => api.commitUploads(review.payload, cover.kind === 'file' ? cover.file : null));
     setCommitting(false);
     if (!res) return;
+    if (res.submission_id) {
+      const ids = new Set(review.payload.tracks.map(track => track.upload_id));
+      setUploads(previous => previous.filter(upload => !ids.has(upload.id)));
+      if (cover.kind === 'upload' && ids.has(cover.id)) setCover({ kind: 'none' });
+      setReview(undefined);
+      submissions.reload();
+      toast('Заявка на публикацию отправлена', 'success');
+      return;
+    }
     toast(`Импортировано: ${tracksWord(res.imported)}`, 'success');
     navigate(`/library/album/${res.album_id}`, { replace: true });
   };
@@ -230,8 +254,19 @@ export function UploadPage() {
   return (
     <div className="pb-28">
       <PageHeader title="Загрузить файлы" back="/more" />
+      {(submissions.data?.length || submissions.error) ? <section className="space-y-2 px-4 pb-4">
+        <h2 className="font-semibold">Заявки на публикацию</h2>
+        {submissions.error && <ErrorState text={submissions.error} onRetry={() => submissions.reload()} />}
+        <ul className="divide-y divide-line">{submissions.data?.map(row => <li key={row.id} className="py-2">
+          <p className="font-medium">{row.album_id
+            ? <Link className="text-accent hover:underline" to={'/library/album/' + row.album_id}>{row.title}</Link>
+            : row.title}</p>
+          <p className="text-sm text-muted">{submissionLabels[row.status]} · {fmtWhen(row.created_at)}</p>
+          {row.note && <p className="text-sm">{row.note}</p>}
+        </li>)}</ul>
+      </section> : null}
       {review && <Sheet open onClose={() => { if (!committing) setReview(undefined); }} title="Проверка импорта"
-        footer={<Button variant="primary" block busy={committing} onClick={commit}>Импортировать {tracksWord(review.summary.tracks.length)}</Button>}>
+        footer={<Button variant="primary" block busy={committing} onClick={commit}>{me.is_admin ? 'Импортировать ' + tracksWord(review.summary.tracks.length) : 'Отправить на проверку'}</Button>}>
         <div className="space-y-3">
           <div>
             <p className="font-semibold">{review.summary.album}</p>
@@ -261,7 +296,7 @@ export function UploadPage() {
           </ul>
         </div>
       </Sheet>}
-      <p className="px-4 pb-4 text-sm text-muted">После импорта музыка попадёт в общую библиотеку и будет доступна другим пользователям сервиса. Личное облако подключается отдельно через Nextcloud.</p>
+      <p className="px-4 pb-4 text-sm text-muted">{me.is_admin ? 'После импорта музыка появится в общем каталоге.' : 'После проверки администратором музыка появится в общем каталоге.'} Личное облако подключается через Nextcloud.</p>
 
       <div className="px-4">
         <input
@@ -505,4 +540,66 @@ function CoverOption({ selected, label, onClick, children }: { selected: boolean
       <span className="line-clamp-2 text-xs leading-tight text-muted">{label}</span>
     </button>
   );
+}
+
+
+export function UploadModerationPage() {
+  const { me } = useSession();
+  const [status, setStatus] = useState<SubmissionStatus>('pending');
+  const [before, setBefore] = useState<number>();
+  const [selected, setSelected] = useState<number>();
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const rows = useAsync(signal => request<{ items: (Submission & { username: string })[]; next: number | null }>(
+    'GET', withQuery('/api/uploads/moderation', { status, before }), { signal }), [status, before], me.is_admin);
+  const endpoint = '/api/uploads/moderation/' + selected;
+  const detail = useAsync(signal => request<UploadReview & { submission_id: number }>('GET', endpoint, { signal }), [endpoint], me.is_admin && !!selected);
+  if (!me.is_admin) return <PageHeader title="Требуются права администратора" back="/more" />;
+  const decide = async (decision: 'publish' | 'reject') => {
+    setBusy(true);
+    const result = await attempt(() => request('POST', endpoint, { json: { decision, note: note.trim() } }),
+      decision === 'publish' ? 'Заявка опубликована' : 'Заявка отклонена');
+    setBusy(false);
+    if (result) {
+      setSelected(undefined);
+      rows.reload();
+    }
+  };
+  return <div className="mx-auto max-w-4xl pb-8">
+    <PageHeader title="Проверка загрузок" back="/admin" />
+    <div className="space-y-4 px-4">
+      <Field label="Статус заявки"><select className="input" value={status} onChange={event => {
+        setStatus(event.target.value as SubmissionStatus); setBefore(undefined); setSelected(undefined);
+      }}>
+        {Object.entries(submissionLabels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+      </select></Field>
+      {rows.loading ? <Loading /> : rows.error ? <ErrorState text={rows.error} onRetry={() => rows.reload()} /> :
+        rows.data?.items.length ? <ul className="divide-y divide-line">{rows.data.items.map(row => <li key={row.id} className="space-y-2 py-3">
+          <Button small onClick={() => { setSelected(selected === row.id ? undefined : row.id); setNote(''); }}>{row.title}</Button>
+          <p className="text-sm text-muted">{row.username} · {tracksWord(row.count)} · {fmtWhen(row.created_at)}</p>
+          {row.note && <p className="text-sm">{row.note}</p>}
+          {row.album_id && <Link className="text-sm text-accent" to={'/library/album/' + row.album_id}>Открыть альбом</Link>}
+          {selected === row.id && (detail.loading ? <Loading /> : detail.error
+            ? <ErrorState text={detail.error} onRetry={() => detail.reload()} /> : detail.data?.submission_id === row.id && <div className="space-y-3">
+              <p className="text-sm">{[detail.data.album_artist, detail.data.album, detail.data.year, detail.data.genre].filter(Boolean).join(' · ')}</p>
+              <ul className="space-y-2">{detail.data.tracks.map(track => <li key={track.id} className="rounded-lg bg-surface p-3">
+                <p>{track.track_no}. {track.artist} — {track.title}</p>
+                <p className="break-all text-sm text-muted">{track.filename} · {fmtDuration(track.duration_s)}{track.duplicate ? ' · Возможный дубликат' : ''}</p>
+                {status === 'pending' && <audio className="mt-2 w-full" controls preload="none" src={endpoint + '/audio/' + track.id} />}
+              </li>)}</ul>
+              {status === 'pending' && <>
+                <Field label="Причина отклонения"><textarea className="input" maxLength={500} value={note} onChange={e => setNote(e.target.value)} /></Field>
+                <div className="flex flex-wrap gap-2">
+                  <Button small variant="primary" busy={busy} onClick={() => void decide('publish')}>Опубликовать</Button>
+                  <Button small disabled={busy || !note.trim()} onClick={() => void decide('reject')}>Отклонить</Button>
+                </div>
+              </>}
+            </div>)}
+        </li>)}</ul> : <p className="text-sm text-muted">Заявок с этим статусом нет</p>}
+      <div className="flex gap-2">
+        {before && <Button small onClick={() => { setBefore(undefined); setSelected(undefined); }}>К началу</Button>}
+        {rows.data?.next && <Button small onClick={() => { setBefore(rows.data?.next ?? undefined); setSelected(undefined); }}>Дальше</Button>}
+      </div>
+    </div>
+  </div>;
 }

@@ -14,12 +14,23 @@ export interface Song {
   artist: string;
   duration_s?: number | null;
 }
+export const playlistCategories = {
+  general: 'Разное', rock: 'Рок', rap: 'Рэп и хип-хоп', pop: 'Поп',
+  electronic: 'Электроника', mood: 'По настроению',
+};
+export type PlaylistCategory = keyof typeof playlistCategories;
+export interface PublishedPlaylists {
+  items: { id: number; name: string; description: string; track_count: number; category?: PlaylistCategory }[];
+  next: number | null;
+}
+
 export interface Collection {
   id: number;
   name: string;
   owner_id: number | null;
   published?: boolean;
   description?: string;
+  category?: PlaylistCategory;
   public_view?: boolean;
   revision: number;
   archived: boolean;

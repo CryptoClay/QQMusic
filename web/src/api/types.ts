@@ -526,7 +526,8 @@ export interface UploadCommitIn {
 }
 
 export interface UploadCommitOut {
-  album_id: number;
+  album_id: number | null;
+  submission_id?: number | null;
   imported: number;
 }
 

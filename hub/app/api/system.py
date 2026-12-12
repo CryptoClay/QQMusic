@@ -11,6 +11,8 @@ import tempfile
 import time
 from pathlib import Path
 
+import httpx
+
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,7 +21,7 @@ from app.api.schemas import HealthOut
 from app.auth import admin_user, current_user
 from app.config import get_settings
 from app.db import get_session
-from app.library.navidrome import admin_client
+from app.library.navidrome import AuthError, admin_client
 from app.models import User
 from app.services import svc
 
@@ -103,14 +105,26 @@ async def check_sources(user: User = Depends(admin_user)):
     return await source_states(user)
 
 
-async def _navidrome_ok() -> bool:
+async def navidrome_check() -> str:
     nd = admin_client()
     try:
-        return await asyncio.wait_for(nd.ping(), timeout=5)
+        return "ok" if await asyncio.wait_for(nd.ping(), timeout=5) else "error"
+    except AuthError:
+        return "auth"
+    except (TimeoutError, httpx.TimeoutException):
+        return "timeout"
+    except httpx.HTTPStatusError as exc:
+        return "auth" if exc.response.status_code in (401, 403) else "http"
+    except httpx.RequestError:
+        return "network"
     except Exception:
-        return False
+        return "error"
     finally:
         await nd.aclose()
+
+
+async def _navidrome_ok() -> bool:
+    return await navidrome_check() == "ok"
 
 
 _BUILD_META = re.compile(r'<meta\s+name="(?:qqmusic-build|hm-build)"\s+content="([^"]+)"')

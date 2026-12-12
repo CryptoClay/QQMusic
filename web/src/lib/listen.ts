@@ -35,6 +35,7 @@ import { wantsLightAudio } from './streamQuality';
 
 export interface ListenTrack {
   ref: string;
+  public_stream?: string;
   /** the library song, when the track is one: the Hub knows a playlist's song by this id (`idOf`) */
   nd_song_id?: string | null;
   /** a recommendation of the smart shuffle (`lib/smartShuffle.ts`): ✨ in the player and the queue; `label` — «Рекомендация
@@ -305,7 +306,7 @@ window.addEventListener('pageshow', (event) => {
   lockTab();
   const t = state.track;
   if (t) {
-    played = { ref: t.ref, context: state.context, launch: listLaunch, started: false, playbackId: newEventId(), listenedMs: 0, anchor: null, account: listeningAccount() };
+    played = t.public_stream ? null : { ref: t.ref, context: state.context, launch: listLaunch, started: false, playbackId: newEventId(), listenedMs: 0, anchor: null, account: listeningAccount() };
     reportStart();
   }
 });
@@ -564,7 +565,8 @@ function reopenStream(a: HTMLAudioElement) {
     if (startupBegan === undefined) beginStartup();
     startupBufferedEnd = 0;
   }
-  a.src = listenStreamUrl(state.track.ref, lightStream) + '&retry=' + Date.now();
+  a.src = state.track.public_stream ? state.track.public_stream + '?retry=' + Date.now() :
+    listenStreamUrl(state.track.ref, lightStream) + '&retry=' + Date.now();
   lastAudioProgress = Date.now();
   set({ phase: 'loading', error: null });
   armWaveStart(a);
@@ -685,7 +687,7 @@ function start(queue: readonly ListenTrack[], index: number, position = 0, autop
   if (fading) fadeLevel(a, 0);
   reportEnd();
   // a recommendation of the smart shuffle reports under its session, the playlist's own songs under their list
-  played = { ref: track.ref, context: track.rec ? `smart:${track.rec.session}` : listContext, launch: listLaunch, started: false, playbackId: newEventId(), listenedMs: 0, anchor: null, account: listeningAccount() };
+  played = track.public_stream ? null : { ref: track.ref, context: track.rec ? `smart:${track.rec.session}` : listContext, launch: listLaunch, started: false, playbackId: newEventId(), listenedMs: 0, anchor: null, account: listeningAccount() };
   resolving?.abort();
   const ctl = new AbortController();
   resolving = ctl;
@@ -700,7 +702,7 @@ function start(queue: readonly ListenTrack[], index: number, position = 0, autop
     return;
   }
   lightStream = wantsLightAudio(a);
-  a.src = listenStreamUrl(track.ref, lightStream);
+  a.src = track.public_stream ?? listenStreamUrl(track.ref, lightStream);
   if (autoplay) {
     beginStartup();
     armWaveStart(a);
@@ -709,6 +711,7 @@ function start(queue: readonly ListenTrack[], index: number, position = 0, autop
     mediaSession(track);
     a.load();
   }
+  if (track.public_stream) return;
   prefetchNext();
   api.listen(track.ref, ctl.signal).then(
     (info) => {
@@ -757,12 +760,13 @@ function refreshInfo() {
 
 /** Asks the Hub to pick the next track's file now (it remembers the pick), so it starts at once. */
 function prefetchNext() {
+  if (state.track?.public_stream) return;
   const connection = (navigator as Navigator & {connection?: {saveData?: boolean; effectiveType?: string}}).connection;
   const enabled = (() => { try { return clientStorage.getItem('qqmusic-warm') !== 'off'; } catch { return true; } })();
   const warm = enabled && !connection?.saveData && !['2g','slow-2g'].includes(connection?.effectiveType ?? '');
   const upcoming = state.queue.slice(state.index + 1, state.index + 3);
   if (!upcoming.length && state.repeat === 'all' && !onWave() && state.queue.length > 1) upcoming.push(state.queue[0]);
-  const refs = warm ? upcoming.map((track) => track.ref) : [];
+  const refs = warm ? upcoming.filter(track => !track.public_stream).map(track => track.ref) : [];
   const current = state.track?.ref;
   window.clearTimeout(prepareTimer);
   // Fast skips should move the window once, and keep the warm copy now being played.
@@ -908,6 +912,16 @@ function startList(track: ListenTrack, queue?: readonly ListenTrack[], context?:
 }
 
 /** «Слушать» of a whole list: from its first track (with shuffle on, a random one). `shuffle` sets the mode. */
+export function startSharedListening(list: readonly ListenTrack[]) {
+  if (!list.length) return;
+  listContext = 'shared';
+  listLaunch = newLaunch(listContext);
+  unshuffled = null;
+  smartHooks?.listStarted(listContext);
+  set({ smart: false });
+  start(list, 0);
+}
+
 export function listenAll(list: readonly ListenTrack[], opts: { shuffle?: boolean; context?: string; origin?: LaunchOrigin } = {}) {
   if (!list.length) return;
   if (opts.shuffle !== undefined) setModes({ shuffle: opts.shuffle });
@@ -942,7 +956,7 @@ interface SavedSession {
 
 function persistListening(force = false) {
   const now = Date.now();
-  if (sessionAccount === null || (!force && now - lastSaved < 10_000)) return;
+  if (sessionAccount === null || (!force && now - lastSaved < 10_000) || state.queue.some(track => track.public_stream)) return;
   lastSaved = now; // Rate-limit attempts even when the browser quota has been exhausted.
   try {
     const key = SESSION_KEY + sessionAccount;

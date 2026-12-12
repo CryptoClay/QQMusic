@@ -20,7 +20,7 @@ def queued_count(user_id):
 def stored_bytes(user_id, exclude_upload=None):
     library = select(func.coalesce(func.sum(Track.size_bytes), 0)).where(Track.added_by == user_id).scalar_subquery()
     staged = select(func.coalesce(func.sum(Upload.size), 0)).where(
-        Upload.user_id == user_id, Upload.status.in_(("uploaded", "failed")),
+        Upload.user_id == user_id, Upload.status.in_(("uploaded", "pending_review", "failed")),
         Upload.created_at >= utcnow() - timedelta(days=7))
     if exclude_upload:
         staged = staged.where(Upload.staging_path != exclude_upload)

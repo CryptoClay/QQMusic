@@ -494,8 +494,9 @@ class UploadCommitIn(BaseModel):
 
 
 class UploadCommitOut(BaseModel):
-    album_id: int
+    album_id: int | None = None
     imported: int
+    submission_id: int | None = None
 
 
 # --- playlists -----------------------------------------------------------------------------
