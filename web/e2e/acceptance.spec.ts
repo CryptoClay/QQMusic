@@ -22,13 +22,7 @@ test('rapid navigation and async library keep geometry and controls intact',asyn
 });
 
 test('home offers import and wave on first visit and shows private resume and pins on return', async ({page}) => {
-  const home = { resume: null, pinned_playlist_ids: [], playlists: [], requests_pending: 0 };
-  let isReturning = false;
-  await page.route('**/api/experience/home', route => route.fulfill({json: isReturning ? {
-    ...home, pinned_playlist_ids: ['1'], resume: {device:'home-test', label:'Ноутбук',
-      queue:[{ref:'nd:nd1', title:'Тестовый трек', artist:'Тестовый исполнитель'}], index:0, position:61},
-  } : home}));
-  await page.route('**/api/playlists', route => route.fulfill({json:[{id:'1', name:'Закреплённый плейлист'}]}));
+  await page.setExtraHTTPHeaders({'x-qqmusic-fixture':'home-first-visit'});
   const errors = await login(page);
   const wave = page.getByRole('button', {name:'Моя волна: слушать', exact:true});
   const importMusic = page.getByRole('link', {name:'Перенести музыку', exact:true});
@@ -44,10 +38,10 @@ test('home offers import and wave on first visit and shows private resume and pi
     expect(cards[1].top).toBeGreaterThan(cards[0].top);
     expect(Math.abs(cards[1].left - cards[0].left)).toBeLessThan(2);
   }
-  isReturning = true;
+  await page.setExtraHTTPHeaders({'x-qqmusic-fixture':'home-returning'});
   await page.reload();
   await expect(page.getByText('Тестовый исполнитель · 1:01', {exact:true})).toBeVisible();
-  await expect(page.getByRole('link', {name:'Закреплённый плейлист', exact:true})).toBeVisible();
+  await expect(page.getByRole('link', {name:'Ночной маршрут 1', exact:true})).toBeVisible();
   await expect(importMusic).toHaveCount(0);
   expect(errors).toEqual([]);
 });
