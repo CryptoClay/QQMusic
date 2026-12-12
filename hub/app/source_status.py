@@ -15,6 +15,8 @@ def reason(message: str) -> str:
         return "forbidden"
     if "429" in text or "ограничил" in text:
         return "limited"
+    if "лимит предварительной загрузки" in text:
+        return "sample_limit"
     if "ssl" in text or "tls" in text:
         return "tls"
     return "unavailable"
@@ -23,7 +25,9 @@ def reason(message: str) -> str:
 def record(name: str, kind: str, ok: bool, error: str = ""):
     state = _states.setdefault(name, {})
     state[kind] = {"ok": ok, "at": datetime.now(UTC).isoformat(), "reason": None if ok else reason(error)}
-    if not ok:
+    if ok:
+        state[f"{kind}_last_success"] = state[kind]["at"]
+    else:
         state['last_issue'] = {**state[kind], 'kind': kind}
 
 

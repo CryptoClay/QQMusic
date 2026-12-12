@@ -406,6 +406,42 @@ async def test_no_catalog_record_needs_review_then_pick(env):
     assert [f.name for f in files] == ["1-01 - Демо.mp3"]  # single: album = title
 
 
+async def test_upload_review_and_catalog_binding_use_the_shared_local_file(env, tmp_path, monkeypatch):
+    from app.services import svc
+    from tests.support import FakeDeezer
+
+    client = env["client"]
+    monkeypatch.setattr(svc, "deezer", FakeDeezer(duration_s=2))
+    path = make_mp3(tmp_path / "linked.mp3", seconds=2)
+    uploaded = await client.post("/api/uploads", files={"files": ("linked.mp3", path.read_bytes(), "audio/mpeg")})
+    assert uploaded.status_code == 200, uploaded.text
+    payload = {"album": {"mode": "new", "title": "Группа крови", "album_artist": "Кино"},
+               "tracks": [{"upload_id": uploaded.json()[0]["id"], "title": "Караоке", "artist": "Кино",
+                           "catalog_ref": "dz:100"}]}
+    rejected = await client.post("/api/uploads/commit", data={"payload": json.dumps(payload)})
+    assert rejected.status_code == 422, rejected.text
+    album = await client.post("/api/library/albums", json={"title": "Группа крови", "album_artist": "Кино"})
+    assert album.status_code == 200, album.text
+    payload["tracks"][0]["title"] = "Группа крови"
+    result = await client.post("/api/uploads/review", json=payload)
+    assert result.status_code == 200, result.text
+    assert result.json()["suggestion"]["id"] == album.json()["id"]
+    assert result.json()["tracks"][0]["track_no"] == 1
+    payload["album"] = {"mode": "existing", "album_id": album.json()["id"]}
+    committed = await client.post("/api/uploads/commit", data={"payload": json.dumps(payload)})
+    assert committed.status_code == 200, committed.text
+    tracks = (await client.get(f"/api/library/albums/{album.json()['id']}")).json()["tracks"]
+    assert len(tracks) == 1 and tracks[0]["catalog_ref"] == "dz:100"
+    streamed = await client.get("/api/listen/stream", params={"ref": "dz:100", "full": "1"},
+                                headers={"Range": "bytes=0-31"})
+    assert streamed.status_code == 206, streamed.text
+    assert streamed.headers["x-qqmusic-listen-kind"] == "library"
+    retry = await client.post("/api/uploads/commit", data={"payload": json.dumps(payload)})
+    assert retry.status_code == 409, retry.text
+    unlinked = await client.put(f"/api/library/tracks/{tracks[0]['id']}/catalog-link", json={"catalog_ref": None})
+    assert unlinked.status_code == 200 and unlinked.json()["catalog_ref"] is None
+
+
 async def test_upload_commit_and_album_edit(env, tmp_path):
     c = env["client"]
     files = []

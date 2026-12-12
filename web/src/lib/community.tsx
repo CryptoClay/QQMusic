@@ -17,7 +17,10 @@ export interface Song {
 export interface Collection {
   id: number;
   name: string;
-  owner_id: number;
+  owner_id: number | null;
+  published?: boolean;
+  description?: string;
+  public_view?: boolean;
   revision: number;
   archived: boolean;
   role: 'owner' | 'editor' | 'listener';

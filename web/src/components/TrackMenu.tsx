@@ -168,6 +168,10 @@ function TrackMenu({ track, extra, inPlayer, onClose }: { track: MenuTrack; extr
         {communityRef&&/^(nd|dz|hm|mb):/.test(communityRef)&&<MenuItem icon="playlist" label="В совместный плейлист" onClick={()=>setCommunityPicking(true)}/>}
         {(track.nd_song_id||track.ref?.startsWith('dz:'))&&<MenuItem icon="external" label="Поделиться треком" onClick={()=>go(`/shares?track=${enc(communityRef!)}&title=${enc(track.title)}`)}/>}
         <MenuItem icon="note" label="Попросить добавить музыку" onClick={()=>go(`/requests?artist=${enc(track.artist)}&title=${enc(track.title)}${track.ref&&/^(nd|dz|hm|mb):/.test(track.ref)?`&ref=${enc(track.ref)}`:''}`)}/>
+        {communityRef && /^(nd|dz|hm|mb):/.test(communityRef) && (
+          <MenuItem icon="note" label="Сообщить о треке"
+            onClick={() => go(`/report-track?ref=${enc(communityRef)}&artist=${enc(track.artist)}&title=${enc(track.title)}`)} />
+        )}
         {extra?.map((x) => (
           <MenuItem
             key={x.label}

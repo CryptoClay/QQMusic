@@ -327,6 +327,10 @@ export function PlaylistPage({ id }: { id: string }) {
         sub={[tracksWord(p.song_count), p.duration_s ? fmtLength(p.duration_s) : null].filter(Boolean).join(' · ')}
       />
       <ListActions tracks={p.tracks} context="playlist" />
+      {p.tracks.length > 0 && <div className="px-4 pb-3">
+        <Link className="inline-flex min-h-11 items-center text-sm text-accent"
+          to={`/community-playlists?source=${enc(id)}&name=${enc(p.name)}`}>Подготовить публикацию</Link>
+      </div>}
       {p.tracks.length ? (
         <SongList tracks={p.tracks} extra={(t, i) => [{ icon: 'x', label: 'Убрать из плейлиста', onClick: () => void remove(i, t) }]} />
       ) : (

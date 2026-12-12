@@ -7,6 +7,8 @@ import hashlib
 import json
 import logging
 import re
+import tempfile
+import time
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, Request
@@ -28,7 +30,6 @@ router = APIRouter(tags=["system"])
 @router.get('/api/system/sources')
 async def source_states(user: User = Depends(current_user)):
     import os
-    import time
 
     from app.source_status import snapshot
 
@@ -42,19 +43,63 @@ async def source_states(user: User = Depends(current_user)):
     return {'sources': rows, 'cookies_configured': bool(os.environ.get('YTDLP_COOKIES_FILE'))}
 
 
-@router.post('/api/system/sources/check')
-async def check_sources(user: User = Depends(admin_user)):
+_source_check_active = False
+_source_check_finished: float | None = None
+
+
+async def _check_source(name, provider):
+    from app.listen import Choice, PROBE_RANGE, open_stream
+    from app.matching.select import same_recording_name
+    from app.net import Priority, priority_context
     from app.providers.base import TrackQuery
     from app.source_status import record
 
-    async def check(name, provider):
-        try:
-            async with asyncio.timeout(8):
-                await provider.search(TrackQuery(artist='Кино', title='Группа крови'), limit=1)
-            record(name, 'search', True)
-        except Exception as error:
-            record(name, 'search', False, str(error))
-    await asyncio.gather(*(check(name, provider) for name, provider in svc.providers.items()))
+    query = TrackQuery(artist="Кино", title="Группа крови")
+    try:
+        async with asyncio.timeout(8):
+            results = await provider.search(query, limit=4)
+        record(name, "search", True)
+    except Exception as error:
+        record(name, "search", False, str(error))
+        return
+    sample = next((candidate for candidate in results if same_recording_name(query, candidate)), None)
+    if sample is None:
+        return
+    try:
+        async with asyncio.timeout(18):
+            if getattr(provider, "streams", True):
+                choice = Choice("source-check", "full", sample.artist, sample.title, candidate=sample)
+                response, _ = await open_stream(choice, PROBE_RANGE)
+                try:
+                    if response.status_code not in (200, 206) or not await anext(response.aiter_bytes(), b""):
+                        raise ValueError(f"HTTP {response.status_code}, нет аудио")
+                finally:
+                    await response.aclose()
+            else:
+                # This source is normally played from a prepared file. Use the same path
+                # in an isolated directory and apply the existing prefetch byte limit.
+                with tempfile.TemporaryDirectory(prefix="qqmusic-source-") as tmp:
+                    task = asyncio.create_task(provider.fetch(sample, Path(tmp), max_bytes=8 * 2**20),
+                                               context=priority_context(Priority(True)))
+                    path = await task
+                    if not path.stat().st_size:
+                        raise ValueError("пустой аудиофайл")
+        record(name, "audio", True)
+    except Exception as error:
+        record(name, "audio", False, str(error))
+
+
+@router.post('/api/system/sources/check')
+async def check_sources(user: User = Depends(admin_user)):
+    global _source_check_active, _source_check_finished
+    if _source_check_active or (_source_check_finished is not None and time.monotonic() - _source_check_finished < 30):
+        return await source_states(user)
+    _source_check_active = True
+    try:
+        await asyncio.gather(*(_check_source(name, provider) for name, provider in svc.providers.items()))
+    finally:
+        _source_check_active = False
+        _source_check_finished = time.monotonic()
     return await source_states(user)
 
 

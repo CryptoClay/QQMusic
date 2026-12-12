@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { api, errorMessage, libraryCoverUrl, uploadCoverUrl } from '../api/client';
-import type { LibAlbumOut, ReleaseType, UploadOut, UploadTrackIn } from '../api/types';
+import { api, errorMessage, libraryCoverUrl, request, uploadCoverUrl } from '../api/client';
+import type { LibAlbumOut, ReleaseType, UploadCommitIn, UploadOut, UploadTrackIn } from '../api/types';
 import { Icon } from '../components/Icon';
+import { CatalogLinkPicker } from '../components/CatalogLinkPicker';
 import { AlbumPicker, PlaylistPicker, type PlaylistPick } from '../components/pickers';
-import { Button, Checkbox, Cover, ErrorState, Field, IconButton, Loading, Notice, PageHeader, ProgressBar, Radio, SectionTitle, cx } from '../components/ui';
+import { Button, Checkbox, Cover, ErrorState, Field, IconButton, Loading, Notice, PageHeader, ProgressBar, Radio, SectionTitle, Sheet, cx } from '../components/ui';
 import { fmtDuration, fmtSize, stripExt, toIntOrNull, tracksWord } from '../lib/format';
 import { useAsync } from '../lib/hooks';
 import { navigate } from '../lib/router';
@@ -35,6 +36,17 @@ interface RowState {
   artist: string;
   trackNo: string;
   discNo: string;
+  catalog?: { ref: string; label: string };
+}
+
+interface UploadReview {
+  album: string;
+  album_artist: string;
+  year?: number | null;
+  genre?: string | null;
+  release_type?: ReleaseType | null;
+  tracks: { id: number; artist: string; title: string; track_no: number; disc_no: number; duplicate: boolean }[];
+  suggestion?: { id: number; title: string; album_artist: string } | null;
 }
 
 type CoverChoice = { kind: 'none' } | { kind: 'upload'; id: number } | { kind: 'file'; file: File; url: string };
@@ -74,6 +86,8 @@ export function UploadPage() {
   const [plPicker, setPlPicker] = useState(false);
   const [plBusy, setPlBusy] = useState(false);
   const [committing, setCommitting] = useState(false);
+  const [linking, setLinking] = useState<number>();
+  const [review, setReview] = useState<{ payload: UploadCommitIn; summary: UploadReview }>();
 
   const addUploads = useCallback((list: UploadOut[]) => {
     setUploads((prev) => {
@@ -174,11 +188,12 @@ export function UploadPage() {
     }
   };
 
-  const commit = async () => {
+  const reviewImport = async () => {
     const tracks: UploadTrackIn[] = included.map((u) => {
       const r = rows[u.id];
       return {
         upload_id: u.id,
+        catalog_ref: r.catalog?.ref,
         title: r.title.trim(),
         artist: r.artist.trim(),
         track_no: toIntOrNull(r.trackNo),
@@ -186,21 +201,24 @@ export function UploadPage() {
         genre: mode === 'new' ? genre.trim() || null : null,
       };
     });
+    const payload: UploadCommitIn = {
+      album: mode === 'existing'
+        ? { mode: 'existing', album_id: existing!.id }
+        : { mode: 'new', title: albumTitle.trim(), album_artist: albumArtist.trim(), year: toIntOrNull(year), genre: genre.trim() || null, release_type: type },
+      tracks,
+      cover_from_upload_id: cover.kind === 'upload' ? cover.id : null,
+      playlist_id: playlist?.id ?? null,
+    };
     setCommitting(true);
-    const res = await attempt(() =>
-      api.commitUploads(
-        {
-          album:
-            mode === 'existing'
-              ? { mode: 'existing', album_id: existing!.id }
-              : { mode: 'new', title: albumTitle.trim(), album_artist: albumArtist.trim(), year: toIntOrNull(year), genre: genre.trim() || null, release_type: type },
-          tracks,
-          cover_from_upload_id: cover.kind === 'upload' ? cover.id : null,
-          playlist_id: playlist?.id ?? null,
-        },
-        cover.kind === 'file' ? cover.file : null,
-      ),
-    );
+    const summary = await attempt(() => request<UploadReview>('POST', '/api/uploads/review', { json: payload }));
+    setCommitting(false);
+    if (summary) setReview({ payload, summary });
+  };
+
+  const commit = async () => {
+    if (!review) return;
+    setCommitting(true);
+    const res = await attempt(() => api.commitUploads(review.payload, cover.kind === 'file' ? cover.file : null));
     setCommitting(false);
     if (!res) return;
     toast(`Импортировано: ${tracksWord(res.imported)}`, 'success');
@@ -212,6 +230,37 @@ export function UploadPage() {
   return (
     <div className="pb-28">
       <PageHeader title="Загрузить файлы" back="/more" />
+      {review && <Sheet open onClose={() => { if (!committing) setReview(undefined); }} title="Проверка импорта"
+        footer={<Button variant="primary" block busy={committing} onClick={commit}>Импортировать {tracksWord(review.summary.tracks.length)}</Button>}>
+        <div className="space-y-3">
+          <div>
+            <p className="font-semibold">{review.summary.album}</p>
+            <p className="text-sm text-muted">{[review.summary.album_artist, review.summary.year, review.summary.genre,
+              review.summary.release_type && { album: 'Альбом', single: 'Сингл', ep: 'EP', compilation: 'Сборник' }[review.summary.release_type]].filter(Boolean).join(' · ')}</p>
+          </div>
+          {review.summary.suggestion && <Notice kind="info">
+            <p>В библиотеке уже есть «{review.summary.suggestion.title}».</p>
+            <Button small disabled={committing} onClick={async () => {
+              const suggestion = review.summary.suggestion;
+              if (!suggestion) return;
+              setCommitting(true);
+              const match = await attempt(() => api.libAlbum(suggestion.id));
+              setCommitting(false);
+              if (!match) return;
+              setExisting(match);
+              setMode('existing');
+              setReview(undefined);
+            }}>Использовать существующий альбом</Button>
+          </Notice>}
+          <ul className="divide-y divide-line">
+            {review.summary.tracks.map(track => <li key={track.id} className="py-2">
+              <p>{track.track_no}. {track.artist} — {track.title}</p>
+              <p className="text-xs text-muted">Диск {track.disc_no}{review.payload.tracks.find(row => row.upload_id === track.id)?.catalog_ref && ' · Привязка к каталогу'}</p>
+              {track.duplicate && <p className="text-sm text-warn">Возможный дубль</p>}
+            </li>)}
+          </ul>
+        </div>
+      </Sheet>}
       <p className="px-4 pb-4 text-sm text-muted">После импорта музыка попадёт в общую библиотеку и будет доступна другим пользователям сервиса. Личное облако подключается отдельно через Nextcloud.</p>
 
       <div className="px-4">
@@ -297,6 +346,23 @@ export function UploadPage() {
                       </Field>
                     </div>
                   )}
+                  {r.include && <div className="mt-2 space-y-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button small onClick={() => setLinking(linking === u.id ? undefined : u.id)}>
+                        {r.catalog ? 'Изменить привязку' : 'Связать с треком каталога'}
+                      </Button>
+                      {r.catalog && <>
+                        <span className="text-xs text-muted">{r.catalog.label}</span>
+                        <Button small onClick={() => setRow(u.id, { catalog: undefined })}>Убрать привязку</Button>
+                      </>}
+                    </div>
+                    {linking === u.id && <CatalogLinkPicker artist={r.artist} title={r.title}
+                      onClose={() => setLinking(undefined)}
+                      onPick={track => {
+                        setRow(u.id, { catalog: { ref: track.ref, label: [track.title, track.album_title].filter(Boolean).join(' · ') } });
+                        setLinking(undefined);
+                      }} />}
+                  </div>}
                   {u.error && <div className="mt-2 text-xs text-danger">{u.error}</div>}
                 </li>
               );
@@ -411,8 +477,8 @@ export function UploadPage() {
       {uploads.length > 0 && (
         <div className="fixed inset-x-0 bottom-[calc(var(--tabbar-h)+var(--player-h,0px)+env(safe-area-inset-bottom))] z-30 mx-auto max-w-2xl border-t border-line bg-surface/95 px-4 py-3 backdrop-blur">
           {invalid.length > 0 && <div className="mb-2"><Notice kind="error">Заполните название и исполнителя у {tracksWord(invalid.length)}</Notice></div>}
-          <Button variant="primary" block icon="check" busy={committing} disabled={!canCommit} onClick={commit}>
-            Импортировать {included.length ? tracksWord(included.length) : ''}
+          <Button variant="primary" block icon="check" busy={committing} disabled={!canCommit} onClick={reviewImport}>
+            Проверить {included.length ? tracksWord(included.length) : ''}
           </Button>
         </div>
       )}

@@ -12,7 +12,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.schemas import UploadCommitIn, UploadCommitOut, UploadOut
@@ -23,7 +23,10 @@ from app.events import bus
 from app.jobs.downloads import enqueue_scan
 from app.jobs.queue import notify
 from app.library import probe, tagger
-from app.library.importer import ImportSpec, import_file
+from app.library.catalog_link import require_free_catalog_link, validate_catalog_link
+from app.library.importer import ImportSpec, begin_library_write, import_file
+from app.library.owned import find_existing
+from app.matching.normalize import fingerprint, normalize_artist
 from app.models import Album, Upload, User, UserPolicy
 
 log = logging.getLogger(__name__)
@@ -152,10 +155,44 @@ async def cover(upload_id: int, user: User = Depends(current_user), s: AsyncSess
 
 @router.delete("/{upload_id}")
 async def remove(upload_id: int, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
+    await begin_library_write(s)
     u = await _own(s, user, upload_id)
+    if u.status == "imported":
+        raise HTTPException(409, "Файл уже импортирован в библиотеку")
     _abs(u).unlink(missing_ok=True)
     u.status = "discarded"
     return {"ok": True}
+
+
+@router.post("/review")
+async def review_uploads(body: UploadCommitIn, user: User = Depends(current_user),
+                         s: AsyncSession = Depends(get_session, scope="function")):
+    selected = await s.get(Album, body.album.album_id) if body.album.album_id else None
+    title = selected.title if selected else body.album.title
+    album_artist = selected.album_artist if selected else body.album.album_artist
+    suggested = None
+    if body.album.mode == "new" and title and album_artist:
+        rows = await s.scalars(select(Album).where(func.lower(Album.title) == func.lower(title.strip())).limit(30))
+        suggested = next((a for a in rows if normalize_artist(a.album_artist).latin
+                          == normalize_artist(album_artist).latin and (not body.album.year or a.year == body.album.year)), None)
+    seen = set()
+    tracks = []
+    for i, tr in enumerate(body.tracks):
+        u = await _own(s, user, tr.upload_id)
+        tags = u.probed_tags_json or {}
+        duration = tags.get("duration_s")
+        prior = await find_existing(s, artist=tr.artist, title=tr.title,
+                                    duration_s=round(duration) if duration else None,
+                                    deezer_track_id=tr.catalog_ref[3:] if tr.catalog_ref else None)
+        key = (fingerprint(tr.artist, tr.title), tr.catalog_ref)
+        tracks.append({"id": u.id, "title": tr.title, "artist": tr.artist, "track_no": tr.track_no or i + 1,
+                       "disc_no": tr.disc_no or 1, "duplicate": bool(prior or key in seen)})
+        seen.add(key)
+    return {"album": title, "album_artist": album_artist, "year": selected.year if selected else body.album.year,
+            "genre": selected.genre if selected else body.album.genre,
+            "release_type": selected.release_type if selected else body.album.release_type, "tracks": tracks,
+            "suggestion": {"id": suggested.id, "title": suggested.title, "album_artist": suggested.album_artist}
+            if suggested else None}
 
 
 @router.post("/commit", response_model=UploadCommitOut)
@@ -167,6 +204,28 @@ async def commit(payload: str = Form(...), cover: UploadFile | None = File(None)
         raise HTTPException(422, f"Неверные данные формы: {e.errors()[:3]}") from e
     if not body.tracks:
         raise HTTPException(400, "Не выбраны файлы")
+
+    if len({tr.upload_id for tr in body.tracks}) != len(body.tracks):
+        raise HTTPException(422, "Один файл указан несколько раз")
+    uploads = {tr.upload_id: await _own(s, user, tr.upload_id) for tr in body.tracks}
+    links: dict[int, str] = {}
+    for tr in body.tracks:
+        u = uploads[tr.upload_id]
+        if tr.catalog_ref and u.status == "uploaded":
+            links[tr.upload_id] = await validate_catalog_link(
+                tr.catalog_ref, tr.artist, tr.title, (u.probed_tags_json or {}).get("duration_s"),
+            )
+    if len(set(links.values())) != len(links):
+        raise HTTPException(422, "Привяжите только один из файлов к каждой записи каталога")
+    await begin_library_write(s)
+    for u in uploads.values():
+        await s.refresh(u, attribute_names=["status"])
+    if not any(u.status == "uploaded" for u in uploads.values()):
+        raise HTTPException(409, "Выбранные файлы уже обработаны или удалены")
+    for upload_id, track_id in links.items():
+        if uploads[upload_id].status != "uploaded":
+            continue
+        await require_free_catalog_link(s, track_id)
 
     if body.album.mode == "existing":
         album = await s.get(Album, body.album.album_id or 0)
@@ -187,8 +246,9 @@ async def commit(payload: str = Form(...), cover: UploadFile | None = File(None)
         cover_bytes = await asyncio.to_thread(tagger.read_cover, _abs(cu))
 
     imported = 0
+    linked = set()
     for i, tr in enumerate(body.tracks):
-        u = await _own(s, user, tr.upload_id)
+        u = uploads[tr.upload_id]
         if u.status != "uploaded":
             continue
         src = _abs(u)
@@ -211,6 +271,7 @@ async def commit(payload: str = Form(...), cover: UploadFile | None = File(None)
             cover=cover_bytes if i == 0 or cover_bytes else None,
             source="upload",
             source_url=u.orig_name,
+            deezer_track_id=links.get(tr.upload_id),
             duration_s=round(info.duration_s) if info and info.duration_s else None,
             bitrate_kbps=info.bitrate_kbps if info else None,
             codec=info.codec if info else None,
@@ -223,9 +284,14 @@ async def commit(payload: str = Form(...), cover: UploadFile | None = File(None)
             u.status, u.error = "failed", str(e)[:500]
             continue
         u.status, u.track_id = "imported", track.id
+        if track.deezer_track_id:
+            linked.add(f"dz:{track.deezer_track_id}")
         imported += 1
     await enqueue_scan(s)
     await s.commit()
+    if linked:
+        from app.listen import invalidate_choices
+        await invalidate_choices(linked)
     notify()
     bus.publish(user.id, "library", {"kind": "imported", "album_id": album.id})
     return UploadCommitOut(album_id=album.id, imported=imported)

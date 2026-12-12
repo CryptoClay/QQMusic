@@ -497,3 +497,90 @@ test('iOS 18 uses an attached system audio element and keeps playing on visibili
   await expect(page).toHaveTitle('Останься до утра — Далёкие берега');
   expect(errors).toEqual([]);
 });
+
+
+test('a playlist can be published, discovered and saved from another account', async ({page, browser}, testInfo) => {
+  await login(page);
+  const title = `Подборка ${testInfo.project.name} ${Date.now()}`;
+  const created = await page.evaluate(async (name) => {
+    const create = await fetch('/api/community/playlists', {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name}),
+    });
+    const row = await create.json();
+    const edit = await fetch(`/api/community/playlists/${row.id}`, {
+      method:'PATCH', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({revision:row.revision, items:[{ref:'nd:test-entry', title:'Трек подборки', artist:'Исполнитель'}]}),
+    });
+    if (!edit.ok) throw new Error(await edit.text());
+    return row.id as number;
+  }, title);
+  await page.goto(`/#/community-playlist/${created}`);
+  await page.getByLabel('Описание подборки').fill('Описание для каталога');
+  await page.getByRole('button', {name:'Опубликовать для всех'}).click();
+  await expect(page.getByRole('button', {name:'Снять с публикации'})).toBeVisible();
+  const context = await browser.newContext({baseURL: testInfo.project.use.baseURL, viewport: page.viewportSize()});
+  try {
+    const viewer = await context.newPage();
+    await login(viewer, 'editor');
+    await viewer.goto('/#/published-playlists');
+    await viewer.getByRole('link', {name:new RegExp(title)}).click();
+    await expect(viewer.getByText('Описание для каталога', {exact:true})).toBeVisible();
+    await expect(viewer.getByRole('heading', {name:'Участники'})).toBeHidden();
+    await viewer.getByRole('button', {name:'Сохранить себе'}).click();
+    await expect(viewer.getByText('Вы владелец', {exact:false})).toBeVisible();
+  } finally {
+    await context.close();
+  }
+});
+
+
+test('the track menu sends a report that appears in the admin queue', async ({page, browser}, testInfo) => {
+  await login(page);
+  await playlist(page);
+  await page.getByRole('button', {name:/^Ещё: /}).first().click();
+  await page.getByRole('button', {name:'Сообщить о треке', exact:true}).click();
+  await expect(page.getByRole('heading', {name:'Сообщить о треке'})).toBeVisible();
+  await page.getByLabel('Что случилось?').selectOption('artwork');
+  await page.getByRole('button', {name:'Отправить', exact:true}).click();
+  await expect(page.getByText('Сообщение отправлено', {exact:true})).toBeVisible();
+  const context = await browser.newContext({baseURL: testInfo.project.use.baseURL, viewport: page.viewportSize()});
+  try {
+    const admin = await context.newPage();
+    await login(admin, 'admin');
+    await admin.goto('/#/admin/track-reports');
+    await expect(admin.getByText(/^Неверная обложка/).first()).toBeVisible();
+  } finally {
+    await context.close();
+  }
+});
+
+test('an audio upload shows its effective tags before importing', async ({page}) => {
+  await login(page);
+  await page.goto('/#/upload');
+  const sampleBytes = 16000;
+  const wav = Buffer.alloc(44 + sampleBytes);
+  wav.write('RIFF', 0);
+  wav.writeUInt32LE(wav.length - 8, 4);
+  wav.write('WAVEfmt ', 8);
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(8000, 24);
+  wav.writeUInt32LE(16000, 28);
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34);
+  wav.write('data', 36);
+  wav.writeUInt32LE(sampleBytes, 40);
+  await page.locator('input[type=file]').first().setInputFiles({
+    name:'Предпросмотр.wav', mimeType:'audio/wav', buffer:wav,
+  });
+  await page.getByLabel('Исполнитель', {exact:true}).fill('Тестовый исполнитель');
+  await page.getByLabel('Название альбома').fill('Тестовый альбом');
+  await page.getByLabel('Исполнитель альбома').fill('Тестовый исполнитель');
+  await page.getByRole('button', {name:'Проверить 1 трек', exact:true}).click();
+  const review = page.getByRole('dialog', {name:'Проверка импорта'});
+  await expect(review.getByText('Тестовый альбом', {exact:true})).toBeVisible();
+  await expect(review.getByText('1. Тестовый исполнитель — Предпросмотр', {exact:true})).toBeVisible();
+  await review.getByRole('button', {name:'Импортировать 1 трек', exact:true}).click();
+  await expect(page.getByRole('heading', {name:'Тестовый альбом', exact:true}).first()).toBeVisible();
+});

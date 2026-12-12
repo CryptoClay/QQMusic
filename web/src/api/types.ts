@@ -212,6 +212,7 @@ export interface ArtistPageOut {
 export type ReleaseType = 'album' | 'single' | 'ep' | 'compilation';
 
 export interface LibTrackOut {
+  catalog_ref?: string | null;
   id: number;
   nd_song_id: string | null;
   album_id: number | null;
@@ -497,6 +498,7 @@ export interface UploadOut {
 }
 
 export interface UploadTrackIn {
+  catalog_ref?: string | null;
   upload_id: number;
   title: string;
   artist: string;

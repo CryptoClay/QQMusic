@@ -30,7 +30,8 @@ from app.events import bus
 from app.jobs.downloads import enqueue_scan
 from app.jobs.queue import notify
 from app.library import editor, tagger
-from app.library.importer import album_reldir, library_abs
+from app.library.importer import album_reldir, begin_library_write, library_abs
+from app.library.catalog_link import CatalogLinkIn, require_free_catalog_link, validate_catalog_link
 from app.matching.normalize import normalize_title
 from app.models import Album, Track, User
 
@@ -43,6 +44,7 @@ def track_out(t: Track) -> LibTrackOut:
         album_artist=t.album_artist, track_no=t.track_no, disc_no=t.disc_no, year=t.year, duration_s=t.duration_s,
         bitrate_kbps=t.bitrate_kbps, codec=t.codec, genre=t.genre, explicit=t.explicit, source=t.source, locked=t.locked,
         warnings=t.warnings or [], path=t.path,
+        catalog_ref=f"dz:{t.deezer_track_id}" if t.deezer_track_id else None,
     )
 
 
@@ -194,6 +196,28 @@ async def patch_track(track_id: int, body: TrackPatchIn, user: User = Depends(ad
     await editor.update_track(s, t, **body.model_dump(exclude_unset=True))
     await _after_edit(s, user, t.album_id)
     return track_out(t)
+
+
+@router.put("/api/library/tracks/{track_id}/catalog-link", response_model=LibTrackOut)
+async def update_track_catalog_link(track_id: int, body: CatalogLinkIn, user: User = Depends(admin_user),
+                                    s: AsyncSession = Depends(get_session, scope="function")):
+    row = await s.get(Track, track_id)
+    if row is None or row.source != "upload":
+        raise HTTPException(404, "Загруженный файл не найден")
+    current_tags = row.artist, row.title, row.duration_s
+    link = await validate_catalog_link(body.catalog_ref, *current_tags) if body.catalog_ref else None
+    await begin_library_write(s)
+    await s.refresh(row)
+    if (row.artist, row.title, row.duration_s) != current_tags:
+        raise HTTPException(409, "Теги трека изменились. Обновите страницу")
+    if link:
+        await require_free_catalog_link(s, link, except_id=track_id)
+    refs = {f"dz:{id_}" for id_ in (row.deezer_track_id, link) if id_}
+    row.deezer_track_id = link
+    await s.commit()
+    from app.listen import invalidate_choices
+    await invalidate_choices(refs)
+    return track_out(row)
 
 
 @router.delete("/api/library/tracks/{track_id}")

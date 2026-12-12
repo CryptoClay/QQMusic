@@ -24,6 +24,7 @@ import { startNotificationWatcher, stopNotificationWatcher } from './lib/notify'
 import { SessionContext } from './lib/session';
 import { matchPath, navigate, useRoute, type Route } from './lib/router';
 import { AdminPage } from './pages/Admin';
+import { ReportTrackPage, TrackReportsPage } from './pages/TrackReports';
 import { AdminUserPage } from './pages/AdminUser';
 import { AlbumPage } from './pages/Album';
 import { ArtistPage } from './pages/Artist';
@@ -41,7 +42,7 @@ import { ProfilePage } from './pages/Profile';
 import { MusicSettingsPage, NotesPage, RecapPage, TrackDetailsPage } from './pages/Music';
 import { NextcloudPage } from './pages/Nextcloud';
 import { LibraryHealthPage } from './pages/LibraryHealth';
-import { CommunityPage, RequestsPage, InboxPage, CommunityPlaylistsPage, CommunityPlaylistPage, ResumePage, VersionsPage, LimitsPage, SharesPage } from './pages/Community';
+import { CommunityPage, RequestsPage, InboxPage, CommunityPlaylistsPage, CommunityPlaylistPage, PublishedPlaylistsPage, ResumePage, VersionsPage, LimitsPage, SharesPage } from './pages/Community';
 import { CommunitySync } from './lib/community';
 import { PublicSharePage } from './pages/PublicShare';
 import { SourcesPage } from './pages/Sources';
@@ -113,7 +114,12 @@ const ROUTES: RouteDef[] = [
   ['/community', 'more', () => <CommunityPage />],
   ['/requests', 'more', (_,r) => <RequestsPage key={r.full} initial={{artist:r.query.get('artist')??'',title:r.query.get('title')??'',ref:r.query.get('ref')??'',kind:r.query.get('kind')==='album'?'album':'track'}}/>],
   ['/inbox', 'more', () => <InboxPage />],
-  ['/community-playlists', 'library', () => <CommunityPlaylistsPage />],
+  ['/published-playlists', 'library', () => <PublishedPlaylistsPage />],
+  ['/report-track', 'more', (_, r) => <ReportTrackPage key={r.full} refId={r.query.get('ref') ?? ''}
+    title={r.query.get('title') ?? ''} artist={r.query.get('artist') ?? ''} />],
+  ['/admin/track-reports', 'more', () => <TrackReportsPage />],
+  ['/community-playlists', 'library', (_, r) => <CommunityPlaylistsPage key={r.full}
+    initialSource={r.query.get('source') ?? ''} initialName={r.query.get('name') ?? ''} />],
   ['/community-playlist/:id', 'library', p => <CommunityPlaylistPage key={p.id} id={Number(p.id)} />],
   ['/resume', 'more', () => <ResumePage />],
   ['/versions', 'library', () => <VersionsPage />],

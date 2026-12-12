@@ -1367,6 +1367,15 @@ def _key(ref: str) -> str:
     return f"listen:{ref}"
 
 
+async def invalidate_choices(refs: set[str]) -> None:
+    for ref in refs:
+        _choices.pop(ref, None)
+        _missed.pop(ref, None)
+        if job := _inflight.get(ref):
+            job.task.add_done_callback(lambda _, key=ref: _choices.pop(key, None))
+        await cache_delete(_key(ref))
+
+
 async def _save(c: Choice) -> None:
     if c.kind == "library" or c.transient:
         return

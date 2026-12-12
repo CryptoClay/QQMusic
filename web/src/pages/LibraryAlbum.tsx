@@ -1,3 +1,5 @@
+import { CatalogLinkPicker } from '../components/CatalogLinkPicker';
+import { request } from '../api/client';
 import { useEffect, useRef, useState } from 'react';
 import { api, libraryCoverUrl } from '../api/client';
 import type { LibAlbumOut, LibTrackOut, ReleaseType } from '../api/types';
@@ -359,6 +361,18 @@ function TrackEditSheet({ track, onClose, onSaved }: { track: LibTrackOut | null
   const [genre, setGenre] = useState('');
   const [explicit, setExplicit] = useState('unknown');
   const [busy, setBusy] = useState(false);
+  const [linking, setLinking] = useState(false);
+  useEffect(() => setLinking(false), [track?.id]);
+
+  const bind = async (catalog_ref: string | null) => {
+    if (!track) return;
+    setBusy(true);
+    const saved = await attempt(() => request<LibTrackOut>('PUT', `/api/library/tracks/${track.id}/catalog-link`, {
+      json: { catalog_ref },
+    }), catalog_ref ? 'Привязка сохранена' : 'Привязка снята');
+    setBusy(false);
+    if (saved) onSaved(saved);
+  };
 
   useEffect(() => {
     if (!track) return;
@@ -420,6 +434,15 @@ function TrackEditSheet({ track, onClose, onSaved }: { track: LibTrackOut | null
           </Field>
         </div>
         <Field label="Содержание 18+"><select className="input" value={explicit} onChange={(e) => setExplicit(e.target.value)}><option value="unknown">Не указано</option><option value="true">Да</option><option value="false">Нет</option></select></Field>
+        {track?.source === 'upload' && <div className="space-y-2">
+          <p className="text-sm text-muted">{track.catalog_ref ? `Запись каталога · ${track.catalog_ref}` : 'Привязка к каталогу не задана'}</p>
+          <div className="flex flex-wrap gap-2">
+            <Button small disabled={busy} onClick={() => setLinking(v => !v)}>{track.catalog_ref ? 'Изменить привязку' : 'Выбрать запись каталога'}</Button>
+            {track.catalog_ref && <Button small disabled={busy} onClick={() => void bind(null)}>Снять привязку</Button>}
+          </div>
+          {linking && !busy && <CatalogLinkPicker artist={track.artist} title={track.title}
+            onClose={() => setLinking(false)} onPick={row => void bind(row.ref)} />}
+        </div>}
         {track && <p className="break-all text-xs text-dim">{track.path}</p>}
       </div>
     </Sheet>

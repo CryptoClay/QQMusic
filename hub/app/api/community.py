@@ -2,7 +2,7 @@
 from datetime import timedelta
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,7 +12,7 @@ from app.community import community_changed, message, reconcile_requests
 from app.db import get_session
 from app.jobs.downloads import create_items
 from app.jobs.queue import enqueue, notify
-from app.models import CommunityPlaylist, DownloadBatch, InboxMessage, MusicRequest, ShareLink, Track, User, utcnow
+from app.models import CommunityPlaylist, DownloadBatch, InboxMessage, MusicRequest, ShareLink, Track, TrackReport, User, utcnow
 from app.providers.base import TrackQuery
 
 router = APIRouter(prefix="/api/community", tags=["community"])
@@ -151,6 +151,60 @@ async def read_inbox(ids: list[int], user: User = Depends(current_user),
     return {"ok": True}
 
 
+class ReportIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ref: Ref
+    title: Text
+    artist: Text
+    reason: Literal["playback", "version", "artwork", "metadata"]
+
+
+class ReportDecision(BaseModel):
+    status: Literal["open", "fixed", "dismissed"]
+
+
+@router.post("/track-reports")
+async def report_track(body: ReportIn, user: User = Depends(current_user),
+                       s: AsyncSession = Depends(get_session, scope="function")):
+    await s.execute(update(User).where(User.id == user.id).values(last_seen_at=User.last_seen_at))
+    same = await s.scalar(select(TrackReport.id).where(TrackReport.user_id == user.id,
+        TrackReport.ref == body.ref, TrackReport.reason == body.reason, TrackReport.status == "open").limit(1))
+    if same is not None:
+        return {"id": same}
+    recent = await s.scalar(select(func.count()).select_from(TrackReport).where(
+        TrackReport.user_id == user.id, TrackReport.created_at >= utcnow() - timedelta(days=1)))
+    if recent >= 20:
+        raise HTTPException(429, "Достигнут дневной лимит сообщений о треках")
+    row = TrackReport(user_id=user.id, **body.model_dump())
+    s.add(row)
+    await s.flush()
+    return {"id": row.id}
+
+
+@router.get("/track-reports")
+async def track_reports(response: Response, status: Literal["open", "fixed", "dismissed"] = "open",
+                        before: int | None = Query(default=None, gt=0), user: User = Depends(admin_user),
+                        s: AsyncSession = Depends(get_session, scope="function")):
+    response.headers.update(PRIVATE)
+    stmt = select(TrackReport).where(TrackReport.status == status)
+    if before is not None:
+        stmt = stmt.where(TrackReport.id < before)
+    rows = (await s.scalars(stmt.order_by(TrackReport.id.desc()).limit(51))).all()
+    return {"items": [{"id": row.id, "ref": row.ref, "artist": row.artist, "title": row.title,
+                       "reason": row.reason, "status": row.status, "created_at": row.created_at} for row in rows[:50]],
+            "next": rows[49].id if len(rows) > 50 else None}
+
+
+@router.patch("/track-reports/{report_id}")
+async def review_track_report(report_id: int, body: ReportDecision, user: User = Depends(admin_user),
+                              s: AsyncSession = Depends(get_session, scope="function")):
+    report = await s.get(TrackReport, report_id)
+    if report is None:
+        raise HTTPException(404, "Сообщение не найдено")
+    report.status = body.status
+    return {"ok": True}
+
+
 class SongIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     ref: Ref
@@ -172,6 +226,8 @@ class CollectionPatch(BaseModel):
     username: str | None = Field(default=None, min_length=1, max_length=128)
     role: Literal["listener", "editor", "remove"] = "listener"
     archived: bool | None = None
+    published: bool | None = None
+    description: str | None = Field(default=None, max_length=1000)
 
 
 def role_of(collection, user):
@@ -190,6 +246,7 @@ async def collection_out(s, row, user):
     names = dict((await s.execute(select(User.id, User.nd_username).where(User.id.in_(ids)))).all())
     return {"id": row.id, "name": row.name, "owner_id": row.owner_id, "role": role_of(row, user),
             "revision": row.revision, "archived": row.archived, "items": row.items_json,
+            "published": row.published, "description": row.description,
             "updated_at": row.updated_at,
             "members": [{"id": uid, "username": names.get(uid, "Удалённый аккаунт"),
                          "role": "owner" if uid == row.owner_id else row.members_json[str(uid)]} for uid in sorted(ids)]}
@@ -230,11 +287,56 @@ async def new_collection(body: CollectionIn, user: User = Depends(current_user),
     return await collection_out(s, row, user)
 
 
+@router.get("/published-playlists")
+async def published_playlists(response: Response, before: int | None = Query(default=None, gt=0),
+                              user: User = Depends(current_user),
+                              s: AsyncSession = Depends(get_session, scope="function")):
+    response.headers.update(PRIVATE)
+    stmt = select(CommunityPlaylist).where(CommunityPlaylist.published.is_(True),
+                                           CommunityPlaylist.archived.is_(False))
+    if before is not None:
+        stmt = stmt.where(CommunityPlaylist.id < before)
+    rows = (await s.scalars(stmt.order_by(CommunityPlaylist.id.desc()).limit(31))).all()
+    return {"items": [{"id": row.id, "name": row.name, "description": row.description,
+                       "track_count": len(row.items_json)} for row in rows[:30]],
+            "next": rows[29].id if len(rows) > 30 else None}
+
+
+@router.post("/published-playlists/{collection_id}/save")
+async def save_public_playlist(collection_id: int, user: User = Depends(current_user),
+                               s: AsyncSession = Depends(get_session, scope="function")):
+    await s.execute(update(User).where(User.id == user.id).values(last_seen_at=User.last_seen_at))
+    source = await s.get(CommunityPlaylist, collection_id)
+    if not source or not source.published or source.archived:
+        raise HTTPException(404, "Подборка недоступна")
+    if source.owner_id == user.id:
+        return {"id": source.id}
+    saved = await s.scalar(select(CommunityPlaylist).where(CommunityPlaylist.owner_id == user.id,
+                          CommunityPlaylist.saved_from_id == source.id, CommunityPlaylist.archived.is_(False)).limit(1))
+    if saved:
+        return {"id": saved.id}
+    count = await s.scalar(select(func.count()).select_from(CommunityPlaylist).where(CommunityPlaylist.owner_id == user.id))
+    if count >= 100:
+        raise HTTPException(409, "Не более 100 совместных плейлистов")
+    row = CommunityPlaylist(owner_id=user.id, name=source.name, description=source.description,
+                            items_json=source.items_json, saved_from_id=source.id)
+    s.add(row)
+    await s.flush()
+    return {"id": row.id}
+
+
 @router.get("/playlists/{collection_id}")
 async def get_collection(collection_id: int, response: Response, user: User = Depends(current_user),
                          s: AsyncSession = Depends(get_session, scope="function")):
     response.headers.update(PRIVATE)
-    return await collection_out(s, await collection_for(s, collection_id, user), user)
+    row = await s.get(CommunityPlaylist, collection_id)
+    if row and role_of(row, user):
+        return await collection_out(s, row, user)
+    if not row or not row.published or row.archived:
+        raise HTTPException(404, "Плейлист не найден")
+    return {"id": row.id, "name": row.name, "revision": row.revision, "archived": False,
+            "published": True, "description": row.description, "items": row.items_json,
+            "members": [], "owner_id": None, "role": "listener", "public_view": True}
 
 
 @router.patch("/playlists/{collection_id}")
@@ -242,7 +344,8 @@ async def patch_collection(collection_id: int, body: CollectionPatch, user: User
                            s: AsyncSession = Depends(get_session, scope="function")):
     row = await collection_for(s, collection_id, user)
     role = role_of(row, user)
-    if role == "listener" or ((body.username is not None or body.archived is not None) and role != "owner"):
+    owner_only = any(value is not None for value in (body.username, body.archived, body.published, body.description))
+    if role == "listener" or (owner_only and role != "owner"):
         raise HTTPException(403, "Недостаточно прав для изменения плейлиста")
     if row.archived and not (role == "owner" and body.archived is False):
         raise HTTPException(409, "Сначала восстановите плейлист из архива")
@@ -251,8 +354,18 @@ async def patch_collection(collection_id: int, body: CollectionPatch, user: User
         values["name"] = body.name
     if body.items is not None:
         values["items_json"] = [t.model_dump() for t in body.items]
+    if body.published is not None:
+        if body.published and not values.get("items_json", row.items_json):
+            raise HTTPException(422, "Добавьте хотя бы один трек в подборку")
+        values["published"] = body.published
+    elif body.items == []:
+        values["published"] = False
+    if body.description is not None:
+        values["description"] = body.description.strip()
     if body.archived is not None:
         values["archived"] = body.archived
+        if body.archived:
+            values["published"] = False
     invited = None
     if body.username is not None:
         invited = await s.scalar(select(User).where(User.nd_username == body.username.strip()))

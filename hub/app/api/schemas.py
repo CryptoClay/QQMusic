@@ -169,6 +169,7 @@ class AdminUserDetailOut(AdminUserOut):
 
 class LibTrackOut(BaseModel):
     id: int
+    catalog_ref: str | None = None
     nd_song_id: str | None
     album_id: int | None
     artist: str
@@ -466,6 +467,7 @@ class UploadOut(BaseModel):
 
 class UploadTrackIn(BaseModel):
     upload_id: int
+    catalog_ref: str | None = Field(default=None, pattern=r"^dz:\d{1,32}$")
     title: str
     artist: str
     track_no: int | None = None
@@ -486,7 +488,7 @@ class UploadAlbumIn(BaseModel):
 
 class UploadCommitIn(BaseModel):
     album: UploadAlbumIn
-    tracks: list[UploadTrackIn]
+    tracks: list[UploadTrackIn] = Field(max_length=100)
     cover_from_upload_id: int | None = None  # use the embedded cover of this upload
     playlist_id: str | None = None
 

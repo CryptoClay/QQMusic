@@ -689,6 +689,18 @@ class MusicRequest(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
 
+class TrackReport(Base):
+    __tablename__ = "track_reports"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    ref: Mapped[str] = mapped_column(String(200))
+    artist: Mapped[str] = mapped_column(String(512))
+    title: Mapped[str] = mapped_column(String(512))
+    reason: Mapped[str] = mapped_column(String(20))
+    status: Mapped[str] = mapped_column(String(20), default="open", index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class CommunityPlaylist(Base):
     __tablename__ = "community_playlists"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -697,6 +709,9 @@ class CommunityPlaylist(Base):
     members_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     items_json: Mapped[list[Any]] = mapped_column(JSON, default=list)
     revision: Mapped[int] = mapped_column(Integer, default=1)
+    published: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    description: Mapped[str] = mapped_column(Text, default="", server_default="")
+    saved_from_id: Mapped[int | None] = mapped_column(ForeignKey("community_playlists.id", ondelete="SET NULL"))
     archived: Mapped[bool] = mapped_column(Boolean, default=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 

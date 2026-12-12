@@ -4,6 +4,7 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import httpx
 from sqlalchemy import select
 
 from app.db import session_scope
@@ -169,6 +170,38 @@ async def test_source_observations_are_sanitized_and_check_is_admin_only(cloud):
         assert (await client.post("/api/system/sources/check", headers={"x-test-user": "2"})).status_code == 403
         assert (await client.get("/api/listen/status", params={"ref": "dz:1"})).status_code == 200
         assert (await client.post("/api/listen/prepare", json={"refs": ["a", "b", "c"]})).status_code == 422
+    finally:
+        _states.clear()
+
+
+async def test_source_search_and_audio_checks_keep_independent_success_times(cloud, monkeypatch):
+    from app import listen
+    from app.api import system
+    from app.services import svc
+    from app.source_status import _states, record
+    from tests.support import FakeProvider, cand
+
+    client, _ = cloud
+    provider = FakeProvider("hitmoz", [cand("1", "https://cdn.test/audio.mp3")])
+    monkeypatch.setattr(svc, "providers", {"hitmoz": provider})
+    monkeypatch.setattr(system, "_source_check_finished", None)
+
+    async def open_stream(choice, byte_range):
+        assert byte_range == "bytes=0-0" and choice.candidate.provider_id == "1"
+        return httpx.Response(206, content=b"x"), None
+
+    monkeypatch.setattr(listen, "open_stream", open_stream)
+    try:
+        res = await client.post("/api/system/sources/check")
+        assert res.status_code == 200, res.text
+        row, = res.json()["sources"]
+        assert row["search"]["ok"] and row["audio"]["ok"]
+        assert row["audio_last_success"] == row["audio"]["at"]
+        record("hitmoz", "audio", False, "403")
+        latest, = (await client.get("/api/system/sources")).json()["sources"]
+        assert latest["audio"]["ok"] is False
+        assert latest["audio_last_success"] == row["audio_last_success"]
+        assert latest["search"]["ok"]
     finally:
         _states.clear()
 

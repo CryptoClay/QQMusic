@@ -436,3 +436,47 @@ async def test_usage_measures_pre_migration_files_without_changing_audio(care):
     assert response.json()["used_bytes"] == len(original)
     assert response.json()["storage_mb"] == 0
     assert care["paths"][0].read_bytes() == original
+
+
+
+async def test_public_playlist_is_opt_in_and_saves_a_private_copy(care):
+    owner, viewer = care["user"], care["admin"]
+    row = await collection(owner)
+    path = f"/api/community/playlists/{row['id']}"
+    saved_path = f"/api/community/published-playlists/{row['id']}/save"
+    assert (await viewer.get(path)).status_code == 404
+    assert (await viewer.post(saved_path)).status_code == 404
+    assert (await patch(owner, row, published=True)).status_code == 422
+    song = {"ref": "nd:nd1", "title": "Song", "artist": "Band"}
+    res = await patch(owner, row, items=[song], published=True, description="A public description")
+    assert res.status_code == 200, res.text
+    row = res.json()
+    directory = (await viewer.get("/api/community/published-playlists")).json()
+    assert directory["items"] == [{"id": row["id"], "name": row["name"], "description": row["description"], "track_count": 1}]
+    public = (await viewer.get(path)).json()
+    assert public["public_view"] and public["members"] == [] and public["owner_id"] is None
+    assert (await patch(viewer, public, published=False)).status_code == 404
+    copy = (await viewer.post(saved_path)).json()["id"]
+    assert copy != row["id"] and (await viewer.post(saved_path)).json()["id"] == copy
+    assert (await owner.get(f"/api/community/playlists/{copy}")).status_code == 404
+    res = await patch(owner, row, published=False)
+    assert res.status_code == 200, res.text
+    assert (await viewer.get(path)).status_code == 404
+    assert (await viewer.get(f"/api/community/playlists/{copy}")).json()["items"][0]["ref"] == "nd:nd1"
+
+
+async def test_track_reports_are_deduplicated_and_visible_only_to_admin(care):
+    owner, admin = care["user"], care["admin"]
+    path = "/api/community/track-reports"
+    body = {"ref": "nd:nd1", "title": "Song", "artist": "Band", "reason": "playback"}
+    sent = await owner.post(path, json=body)
+    assert sent.status_code == 200, sent.text
+    assert (await owner.post(path, json=body)).json() == sent.json()
+    assert (await owner.get(path)).status_code == 403
+    report, = (await admin.get(path)).json()["items"]
+    assert report["ref"] == "nd:nd1" and "user_id" not in report
+    update_path = f"{path}/{report['id']}"
+    assert (await owner.patch(update_path, json={"status": "fixed"})).status_code == 403
+    assert (await admin.patch(update_path, json={"status": "fixed"})).status_code == 200
+    assert (await admin.get(path)).json()["items"] == []
+    assert (await admin.get(path, params={"status": "fixed"})).json()["items"][0]["id"] == report["id"]

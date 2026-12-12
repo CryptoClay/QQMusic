@@ -32,6 +32,7 @@ export function PlaylistsPage() {
       <header>
         <h1 className="text-3xl font-bold tracking-tight">Плейлисты</h1>
         <p className="mt-1.5 text-sm text-muted">Ваши подборки из библиотеки Navidrome</p>
+        <Link to="/published-playlists" className="mt-3 inline-flex min-h-11 items-center text-sm text-accent">Подборки для всех</Link>
       </header>
       <form onSubmit={create} className="mt-8 flex max-w-2xl items-center gap-3">
         <input className="input h-11 min-w-0 flex-1 rounded-xl" placeholder="Название нового плейлиста" aria-label="Название нового плейлиста" value={name} onChange={(e) => setName(e.target.value)} />
@@ -63,6 +64,7 @@ export function PlaylistsPage() {
   return (
     <div>
       <PageHeader title="Плейлисты" back={STANDALONE ? '/library' : '/more'} />
+      {STANDALONE && <Link to="/published-playlists" className="inline-flex min-h-11 items-center px-4 text-sm text-accent">Подборки для всех</Link>}
       <form onSubmit={create} className="flex gap-2 px-4 pb-3">
         <input className="input flex-1" placeholder="Название нового плейлиста" aria-label="Название нового плейлиста" value={name} onChange={(e) => setName(e.target.value)} />
         <Button type="submit" variant="primary" icon="plus" busy={busy} disabled={!name.trim()}>
