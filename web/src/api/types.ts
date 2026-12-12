@@ -726,6 +726,7 @@ export interface BatchEvent {
 
 export interface HubEventMap {
   player: { device: string };
+  resume: { device: string };
   community: { changed: boolean };
   download: DownloadItemOut;
   assistant: AssistantEvent;

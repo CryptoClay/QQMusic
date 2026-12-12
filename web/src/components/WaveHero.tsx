@@ -17,13 +17,13 @@ export function WaveHero() {
   const running = on && (phase === 'playing' || phase === 'loading' || phase === 'resolving');
   const label = busy ? 'Моя волна: запускаем' : running ? 'Моя волна: пауза' : on ? 'Моя волна: продолжить' : 'Моя волна: слушать';
   return (
-    <section className="home-frequency relative isolate flex flex-col items-start justify-center overflow-hidden rounded-3xl p-4 sm:p-6"
+    <section className="home-frequency"
       data-playing={on && phase === 'playing'} aria-labelledby="home-frequency-title">
       <div className="home-frequency-bars" aria-hidden="true">
         {heights.map((height, index) => <span key={index} style={{ height: `${height}%`, animationDelay: `${-index * 0.12}s` }} />)}
       </div>
-      <h2 id="home-frequency-title" className="text-xl font-bold tracking-tight text-[#cef6e7] sm:text-2xl">Твоя частота</h2>
-      <p className="mt-0.5 text-sm text-[#b4d5c9]" role="status">
+      <h2 id="home-frequency-title" className="home-wave-title">Твоя частота</h2>
+      <p className="home-wave-status" role="status">
         {busy ? 'Подбираем первые треки…' : running ? 'Моя волна играет' : 'Моя волна'}
       </p>
       <div className="home-wave-controls">

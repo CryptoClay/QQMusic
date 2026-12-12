@@ -95,6 +95,27 @@ async def test_resume_is_private_and_rejects_account_switch(care):
     assert len((await care["user"].get("/api/community/resume")).json()) == 1
 
 
+async def test_resume_emits_private_event_only_after_commit(care):
+    import json
+
+    from app.events import bus
+
+    body = {"account": 2, "queue": [{"ref": "nd:private", "title": "Private title"}],
+            "index": 0, "position": 12, "context": "wave:fixture-42"}
+    mine, other = bus.subscribe(2), bus.subscribe(1)
+    try:
+        assert (await care["user"].put("/api/community/resume/phone", json=body)).status_code == 200
+        assert json.loads(mine.get_nowait()) == {"event": "resume", "data": {"device": "phone"}}
+        assert other.empty()
+        assert (await care["user"].put("/api/community/resume/desktop", json={**body, "position": 21})).status_code == 200
+        latest, = (await care["user"].get("/api/community/resume?limit=1")).json()
+        assert (latest["device"], latest["position"], latest["context"]) == ("desktop", 21, "wave:fixture-42")
+        assert (await care["admin"].get("/api/community/resume?limit=1")).json() == []
+    finally:
+        bus.unsubscribe(2, mine)
+        bus.unsubscribe(1, other)
+
+
 async def test_version_preference_does_not_change_other_users(care):
     from types import SimpleNamespace
 

@@ -4,7 +4,7 @@ import { useSyncExternalStore } from 'react';
 import { ApiError, api, request } from '../api/client';
 import type { PlayEventIn, WaveOrigin, WaveOut, WaveSeedIn, WaveTrackOut } from '../api/types';
 import { EMBEDDED } from './embedded';
-import { getListenState, listenAll, replaceUpcoming, subscribeListening, type ListenTrack } from './listen';
+import { isResumeDeferred, getListenState, listenAll, replaceUpcoming, subscribeListening, type ListenTrack } from './listen';
 import { canPlayAll, canPlayWave, playWave } from './player';
 import { onPlayEvent } from './plays';
 import { toast, toastError } from './ui';
@@ -76,11 +76,12 @@ function persistWave() {
 
 /** Continue the same server session, including events that were still awaiting acknowledgement. */
 export function restoreWave(account: number | null) {
-  if (sessionAccount === account) return;
+  const st = getListenState();
+  const context = st.track && st.context.startsWith('wave:') ? st.context : null;
+  if (sessionAccount === account && (session?.context ?? null) === context) return;
   resetReadiness();
   session = null;
   sessionAccount = account;
-  const st = getListenState();
   if (account !== null && !canPlayAll() && st.track && st.context.startsWith('wave:')) {
     const id = st.context.slice('wave:'.length);
     let saved: { id?: string; title?: string; refs?: string[]; songs?: string[]; pending?: PlayEventIn[] } | null = null;
@@ -200,7 +201,7 @@ function resetReadiness() {
 function watchUpcoming() {
   const s = session;
   const st = getListenState();
-  if (!s || st.context !== s.context || !st.track) return;
+  if (!s || st.context !== s.context || !st.track || isResumeDeferred()) return;
   const refs = st.queue.slice(st.index + 1, st.index + 5).map((t) => t.ref);
   const key = JSON.stringify([st.index, refs]);
   if (key === queueKey) return;

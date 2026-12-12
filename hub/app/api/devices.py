@@ -13,6 +13,7 @@ from app.api.community import PRIVATE
 from app.api.library_care import safe_path
 from app.auth import admin_user, current_user
 from app.db import get_session
+from app.events import bus
 from app.models import ResumeState, Track, User, UserPolicy, VersionGroup, VersionMember, VersionPreference, utcnow
 
 router = APIRouter(prefix="/api/community", tags=["community"])
@@ -89,6 +90,8 @@ class Snapshot(BaseModel):
     queue: list[ResumeSong] = Field(min_length=1, max_length=200)
     index: int = Field(ge=0, lt=200)
     position: float = Field(ge=0, le=86400, allow_inf_nan=False)
+    context: str | None = Field(default=None, max_length=128,
+                                pattern=r"^(?:wave:[\w-]+|album|artist|playlist|liked|search|queue|other)$")
 
     @model_validator(mode="after")
     def current_track(self):
@@ -101,12 +104,12 @@ class Snapshot(BaseModel):
 
 
 @router.get("/resume")
-async def snapshots(response: Response, user: User = Depends(current_user),
+async def snapshots(response: Response, limit: int = Query(10, ge=1, le=10), user: User = Depends(current_user),
                     s: AsyncSession = Depends(get_session, scope="function")):
     response.headers.update(PRIVATE)
     return [{"device": r.device, "updated_at": r.updated_at, **r.data_json}
             for r in await s.scalars(select(ResumeState).where(ResumeState.user_id == user.id)
-                                    .order_by(ResumeState.updated_at.desc()).limit(10))]
+                                    .order_by(ResumeState.updated_at.desc(), ResumeState.device).limit(limit))]
 
 
 @router.put("/resume/{device}")
@@ -123,6 +126,8 @@ async def save_snapshot(device: str, body: Snapshot, user: User = Depends(curren
                                 .order_by(ResumeState.updated_at.desc(), ResumeState.device).offset(10)))
     if stale:
         await s.execute(delete(ResumeState).where(ResumeState.user_id == user.id, ResumeState.device.in_(stale)))
+    await s.commit()
+    bus.publish(user.id, "resume", {"device": device})
     return {"ok": True}
 
 

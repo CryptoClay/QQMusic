@@ -13,7 +13,7 @@ export function HomeMix() {
     today && (today.building || (today.mix && today.mix.ready < today.mix.total)) ? 8000 : null,
   );
   const card =
-    'home-mix relative isolate flex min-h-40 flex-col items-start overflow-hidden rounded-2xl border border-white/[.06] bg-[#252132] p-4 sm:p-5';
+    'home-mix relative isolate flex min-h-32 flex-col items-start overflow-hidden rounded-xl px-3 py-4 sm:px-5';
   if (res.loading && !today)
     return (
       <div className={card} role="status">
@@ -35,7 +35,7 @@ export function HomeMix() {
   if (!today) return null;
   if (today.mix)
     return (
-      <Link to={`/mix/${today.mix.id}`} className={`${card} transition hover:bg-[#30293e]`}>
+      <Link to={`/mix/${today.mix.id}`} className={`${card} transition hover:bg-white/[.05]`}>
         <AmbientArt variant="mix" />
         <h3 className="text-xl font-bold">Микс дня</h3>
         <p className="mt-2 line-clamp-2 text-sm text-[#c7c0d5]">{today.mix.description || today.mix.title}</p>
@@ -60,7 +60,7 @@ export function HomeMix() {
     );
   if (today.onboarding)
     return (
-      <Link to="/taste" className={`${card} transition hover:bg-[#30293e]`}>
+      <Link to="/taste" className={`${card} transition hover:bg-white/[.05]`}>
         <AmbientArt variant="mix" />
         <Icon name="sparkle" className="text-[#ff9349]" />
         <h2 className="mt-4 text-xl font-bold">Что вы слушаете?</h2>

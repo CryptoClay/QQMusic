@@ -216,6 +216,28 @@ async def test_download_import_scan_playlist_dedupe(env):
     assert r.json()["owned_status"] == "full"
 
 
+async def test_download_recovers_recording_from_title_search_with_small_padding(env):
+    from app.services import svc
+    from tests.support import cand
+
+    artist, title = "Noize MC", "Светлая полоса"
+    svc.deezer.track = svc.deezer.track.model_copy(update={
+        "artist": artist, "artists": [artist], "title": title, "duration_s": 10, "isrc": None,
+    })
+    correct = cand("7", "https://hm.test/get/7", title=title).model_copy(update={"artist": artist, "duration_s": 4})
+    wrong = correct.model_copy(update={"artist": "Другой исполнитель", "provider_id": "8"})
+    env["fake"].cands = lambda query: [] if query.artist else [wrong, correct]
+
+    client = env["client"]
+    response = await client.post("/api/downloads", json={"track_refs": ["dz:100"]})
+    assert response.status_code == 200, response.text
+    await drain_jobs()
+    item, = (await client.get("/api/downloads")).json()
+    assert item["status"] == "done", item
+    assert env["fake"].fetched == 1
+    assert item["chosen"]["provider_id"] == "7"
+
+
 async def test_review_does_not_block_playlist_and_clear_keeps_delayed_insertion_order(env):
     c, state = env["client"], env["state"]
     r = await c.post("/api/downloads", json={

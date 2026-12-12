@@ -35,7 +35,9 @@ from app.matching.select import (
     classify,
     match_catalog,
     needs_uncensored,
+    candidate_duration_tolerance,
     rank_candidates,
+    same_recording_name,
     trusted_original,
     uploaded_in_time,
 )
@@ -428,6 +430,21 @@ async def search_provider(p, q: TrackQuery, item_id: int, *, limit: int = 15,
         log.warning("provider %s search failed: %r", p.name, e, extra={"item_id": item_id})
         return [], f"{p.name}: {e!r}"
     ranked = rank_candidates(q, [c for c in raw if uploaded_in_time(c, cutoffs)], cfg)
+    if (p.name in {"hitmoz", "hitmos_fm"} and q.artist and q.title
+            and not any(c.score >= cfg.confirm_threshold for c in ranked)):
+        # Search indexes sometimes have a different artist spelling. Rank with the original query even
+        # when only the title was sent to the provider. Never accept the title as proof of identity alone.
+        try:
+            fallback = await p.search(q.model_copy(update={"artist": ""}), limit=max(limit, 10))
+        except Exception as exc:
+            log.debug("provider %s title fallback failed: %r", p.name, exc, extra={"item_id": item_id})
+        else:
+            seen = {c.provider_id for c in ranked}
+            extra = rank_candidates(q, [c for c in fallback if c.provider_id not in seen and uploaded_in_time(c, cutoffs)], cfg)
+            # A title-only result is useful only when both the title and artist match the catalog query.
+            extra = [c for c in extra if same_recording_name(q, c)]
+            if extra:
+                ranked = rank_candidates(q, extra + ranked, cfg)
     if ranked and n_enrich:
         top = ranked[:n_enrich]
         enriched = await asyncio.gather(*(p.enrich(c) for c in top), return_exceptions=True)
@@ -493,8 +510,8 @@ async def try_candidates(item_id: int, user_id: int, q: TrackQuery, meta: dict[s
             from app.source_status import record
             record(cand.provider, 'audio', False, str(e))
             continue
-        check = await probe.postcheck(path, q.duration_s or cand.duration_s, pcfg.matching.duration_tolerance_s,
-                                      pcfg.postcheck.silence_warn_s)
+        tolerance = candidate_duration_tolerance(q, cand, pcfg.matching)
+        check = await probe.postcheck(path, q.duration_s or cand.duration_s, tolerance, pcfg.postcheck.silence_warn_s)
         if not check.ok:
             last_reason = f"{cand.provider}: {check.reason}"
             path.unlink(missing_ok=True)

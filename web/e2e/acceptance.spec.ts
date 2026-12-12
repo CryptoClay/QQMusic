@@ -21,30 +21,58 @@ test('rapid navigation and async library keep geometry and controls intact',asyn
   expect(await page.locator('.motion-surface').evaluate(e=>getComputedStyle(e).transform)).toBe('none');expect(errors).toEqual([]);
 });
 
-test('home offers import and wave on first visit and shows private resume and pins on return', async ({page}) => {
+test('home gives wave the stage and shows pinned playlists without a resume card', async ({page}) => {
   await page.setExtraHTTPHeaders({'x-qqmusic-fixture':'home-first-visit'});
   const errors = await login(page);
-  const wave = page.getByRole('button', {name:'Моя волна: слушать', exact:true});
-  const importMusic = page.getByRole('link', {name:'Перенести музыку', exact:true});
-  await expect(wave).toBeVisible();
-  await expect(page.locator('.home-launch-grid > section').first()).toHaveAccessibleName('Твоя частота');
-  await expect(importMusic).toHaveAttribute('href', /import/);
-  const cards = await page.locator('.home-launch-grid > section').evaluateAll(elements =>
-    elements.map(element => ({top:element.getBoundingClientRect().top, left:element.getBoundingClientRect().left})));
-  expect(cards).toHaveLength(2);
-  if ((page.viewportSize()?.width ?? 0) >= 850) {
-    expect(Math.abs(cards[1].top - cards[0].top)).toBeLessThan(2);
-    expect(cards[1].left).toBeGreaterThan(cards[0].left);
-  } else {
-    expect(cards[1].top).toBeGreaterThan(cards[0].top);
-    expect(Math.abs(cards[1].left - cards[0].left)).toBeLessThan(2);
-  }
+  const wave = page.getByRole('region', {name:'Твоя частота', exact:true});
+  await expect(wave.getByRole('button', {name:'Моя волна: слушать', exact:true})).toBeVisible();
+  await expect(page.getByRole('link', {name:'Перенести музыку', exact:true})).toHaveAttribute('href', /import/);
   await page.setExtraHTTPHeaders({'x-qqmusic-fixture':'home-returning'});
   await page.reload();
-  await expect(page.getByText('Тестовый исполнитель · 1:01', {exact:true})).toBeVisible();
   await expect(page.getByRole('link', {name:'Ночной маршрут 1', exact:true})).toBeVisible();
-  await expect(importMusic).toHaveCount(0);
+  await expect(page.getByRole('region', {name:'Продолжить прослушивание', exact:true})).toHaveCount(0);
   expect(errors).toEqual([]);
+});
+
+test('a second browser restores the last device only after sign-in and waits for play', async ({page, browser}) => {
+  // Use a dedicated invited account to avoid changing the listening state of other acceptance scenarios.
+  const admin = await browser.newContext({baseURL: test.info().project.use.baseURL});
+  const headers = {'x-qqmusic-fixture':'device-handoff'};
+  await page.setExtraHTTPHeaders(headers);
+  const {baseURL, userAgent, isMobile, hasTouch, viewport} = test.info().project.use;
+  const second = await browser.newContext({baseURL, userAgent, isMobile, hasTouch, viewport, extraHTTPHeaders:headers});
+  const other = await second.newPage();
+  const username = 'handoff' + Date.now();
+  try {
+    expect((await admin.request.post('/api/auth/login',{data:{username:'admin',password:'test'}})).ok()).toBeTruthy();
+    const {code} = await (await admin.request.post('/api/admin/invites',{data:{}})).json();
+    const registered = await page.request.post('/api/auth/register',{data:{code,username,password:'test-password'}});
+    expect(registered.ok(), await registered.text()).toBeTruthy();
+    const {id:account} = await (await page.request.get('/api/auth/me')).json();
+    const snapshot = (title:string, position:number) => ({
+      account, queue:[{ref:'nd:nd1',title,artist:'Тестовая группа',duration_s:10}], index:0, position,
+    });
+    expect((await page.request.put('/api/community/resume/phone',{data:snapshot('С телефона',3)})).ok()).toBeTruthy();
+    expect((await other.request.post('/api/auth/login',{data:{username,password:'test-password'}})).ok()).toBeTruthy();
+    expect((await other.request.put('/api/experience/welcome')).ok()).toBeTruthy();
+    await audioProbe(other);
+    await other.goto('/#/player');
+    await expect(other.getByRole('heading',{name:'С телефона',exact:true})).toBeVisible();
+    await expect(other.getByRole('slider',{name:'Перемотка',exact:true})).toHaveValue('3');
+    expect(await audioState(other)).toBeNull();
+    expect((await (await other.request.get('/api/community/resume')).json()).map((item:any)=>item.device)).toEqual(['phone']);
+    await expect.poll(() => other.evaluate(async () => {
+      const devices = await fetch('/api/player/devices').then(r => r.json());
+      return devices.length;
+    })).toBeGreaterThan(0);
+    expect((await page.request.put('/api/community/resume/phone',{data:snapshot('Новая позиция',4)})).ok()).toBeTruthy();
+    await other.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(other.getByRole('heading',{name:'Новая позиция',exact:true})).toBeVisible();
+    await expect(other.getByRole('slider',{name:'Перемотка',exact:true})).toHaveValue('4');
+    await other.getByRole('button',{name:'Слушать',exact:true}).click();
+    await expect.poll(async () => (await audioState(other))?.time ?? 0).toBeGreaterThan(4);
+    await expect.poll(async () => (await (await page.request.get('/api/community/resume?limit=1')).json())[0]?.device).not.toBe('phone');
+  } finally { await Promise.all([admin.close(),second.close()]); }
 });
 
 test('playlist rows reveal after data load and remain accessible while scrolling',async({page})=>{
@@ -386,7 +414,7 @@ test('mobile queue supports undo, batch playlist additions and playback diagnost
   expect((await added).postDataJSON()).toEqual({song_ids:['nd2','nd3']});
   await page.goto('/#/player');
   await expect(page.getByRole('link',{name:'Понравившиеся',exact:true})).toBeVisible();
-  await page.locator('.player-stage > header').getByRole('button',{name:/Ещё: «Северный свет»/}).click();
+  await page.getByRole('region',{name:'Сейчас играет',exact:true}).getByRole('button',{name:/Ещё: «Северный свет»/}).click();
   await expect(page.getByRole('button',{name:'Скопировать диагностику',exact:true})).toBeVisible();
 });
 

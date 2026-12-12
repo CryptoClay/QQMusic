@@ -141,6 +141,18 @@ async def test_listen_picks_the_ranked_file_and_streams_ranges(env):
     assert await listened_candidate("dz:101") is None
 
 
+async def test_listen_recovers_exact_song_from_title_search_with_small_padding(env):
+    client, hm = env["client"], env["hm"]
+    correct = cand("7", "https://cdn.test/good.mp3").model_copy(update={"duration_s": 251})
+    another = correct.model_copy(update={"artist": "Чужой исполнитель", "provider_id": "8"})
+    hm.cands = lambda query: [] if query.artist else [another, correct]
+    response = await client.get("/api/listen", params={"ref": "dz:100", "full": 1})
+    assert response.status_code == 200, response.text
+    assert response.json()["page_url"] == correct.page_url
+    stream = await client.get(response.json()["stream_url"], headers={"Range": "bytes=0-9"})
+    assert stream.status_code == 206 and stream.content == AUDIO[:10]
+
+
 async def test_slow_listen_releases_auth_connection_before_resolving_and_allows_likes(env, monkeypatch):
     from app.api import listen as api
     from app.db import engine
@@ -189,7 +201,7 @@ async def test_all_sources_are_searched_at_once(env):
     fm.cands = [cand("7", "https://cdn.test/good.mp3", provider="hitmos_fm")]
     r = await c.get("/api/listen", params={"ref": "dz:100"})
     assert r.json()["provider"] == "hitmos_fm"
-    assert hm.searched == 1 and fm.searched == 1
+    assert hm.searched == 2 and fm.searched == 1  # the empty source also tries the title alone
 
 
 async def test_pick_is_remembered_across_restarts(env):

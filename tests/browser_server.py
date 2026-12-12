@@ -76,14 +76,16 @@ songs = []
 @app.middleware("http")
 async def acceptance_fixtures(request, call_next):
     fixture = request.headers.get("x-qqmusic-fixture")
+    # Acceptance scenarios generally share a listener account. Do not restore
+    # another scenario's queue when testing an unrelated browser workflow.
+    if (fixture != "device-handoff" and request.method == "GET" and request.url.path == "/api/community/resume"
+            and request.query_params.get("limit") == "1"):
+        return JSONResponse([], headers={"Cache-Control": "private, no-store"})
     if (fixture in {"home-first-visit", "home-returning"} and request.method == "GET"
             and request.url.path == "/api/experience/home"):
         body = {"welcome_done": True, "resume": None, "pinned_playlist_ids": [], "playlists": [], "requests_pending": 0}
         if fixture == "home-returning":
-            body.update(pinned_playlist_ids=["1"], resume={
-                "device": "home-test", "label": "Ноутбук", "index": 0, "position": 61,
-                "queue": [{"ref": "nd:nd1", "title": "Тестовый трек", "artist": "Тестовый исполнитель"}],
-            })
+            body["pinned_playlist_ids"] = ["1"]
         return JSONResponse(body, headers={"Cache-Control": "private, no-store"})
     if (request.method == "GET" and fixture == "slow-start" and request.url.path == "/api/listen/stream"
             and request.query_params.get("retry") is None):

@@ -13,6 +13,7 @@ from app.matching.normalize import (
     explicit_marker,
     fingerprint,
     is_russian_query,
+    normalize_artist,
     normalize_title,
     to_latin,
     version_kind,
@@ -77,6 +78,18 @@ def uploaded_in_time(c: Candidate, cutoffs: dict[str, date]) -> bool:
     return before is None or c.upload_date is None or c.upload_date < before
 
 
+def same_recording_name(q: TrackQuery, c: Candidate) -> bool:
+    return (normalize_artist(q.artist).latin == normalize_artist(c.artist).latin
+            and normalize_title(q.title).latin == normalize_title(c.title).latin
+            and version_kind(q.version or normalize_title(q.title).version) == version_kind(normalize_title(c.title).version)
+            and (q.explicit is None or _explicit(c) in (None, q.explicit)))
+
+
+def candidate_duration_tolerance(q: TrackQuery, c: Candidate, cfg: MatchingCfg) -> int:
+    """Accept a few extra seconds of padding only with an exact recording identity."""
+    return max(cfg.duration_tolerance_s, 8) if same_recording_name(q, c) else cfg.duration_tolerance_s
+
+
 def rank_candidates(q: TrackQuery, cands: list[Candidate], cfg: MatchingCfg) -> list[Candidate]:
     """Score, hard-filter and sort candidates; returns scored copies, best first.
 
@@ -90,7 +103,9 @@ def rank_candidates(q: TrackQuery, cands: list[Candidate], cfg: MatchingCfg) -> 
     q_hay = _hay(q.artist, q.title, q.version)
     kept: list[tuple[tuple, Candidate]] = []
     for idx, c in enumerate(cands):
-        if q.duration_s and c.duration_s and abs(q.duration_s - c.duration_s) > cfg.duration_tolerance_s:
+        if q.duration_s and c.duration_s and (
+            abs(q.duration_s - c.duration_s) > candidate_duration_tolerance(q, c, cfg)
+        ):
             continue
         if _rejected(c, q_hay, q_kind, cfg):
             continue

@@ -1,21 +1,17 @@
-import { useEffect } from 'react';
 import { api, request } from '../api/client';
 import { HomeMix } from '../components/HomeMix';
 import { Icon, type IconName } from '../components/Icon';
 import { DeviceButton } from '../components/PlayerTools';
-import { Button, Cover, ErrorState, SectionTitle, SkeletonRows } from '../components/ui';
+import { Cover, ErrorState, SectionTitle, SkeletonRows } from '../components/ui';
 import { WaveHero } from '../components/WaveHero';
-import type { Snapshot } from '../lib/community';
 import { useHubEvent } from '../lib/events';
-import { fmtDuration, tracksWord } from '../lib/format';
+import { tracksWord } from '../lib/format';
 import { useAsync } from '../lib/hooks';
-import { resumeRemote, playListening, useListen } from '../lib/listen';
-import { enc, Link, navigate } from '../lib/router';
+import { enc, Link } from '../lib/router';
 import { useSession } from '../lib/session';
 import { AlbumRow, ArtistRow } from './MediaLibrary';
 
 interface PersonalHome {
-  resume: Snapshot | null;
   pinned_playlist_ids?: string[];
   playlists: { id: number; name: string; count: number }[];
   requests_pending: number;
@@ -31,37 +27,32 @@ export function HomePage() {
   const { reload } = personal;
   useHubEvent('library', () => { library.reload(true); if (hasPins) playlists.reload(true); });
   useHubEvent('community', () => reload(true));
-  useEffect(() => {
-    const wake = () => reload(true);
-    window.addEventListener('focus', wake);
-    return () => window.removeEventListener('focus', wake);
-  }, [reload]);
   const pinned = pinIds.flatMap(id => playlists.data?.find(p => p.id === id) ?? []);
   const d = library.data;
   const home = personal.data;
 
   return (
     <div className="home-page mx-auto max-w-[1180px] pb-8">
-      <header className="pt-safe flex min-w-0 items-center justify-between gap-3 px-4 pb-4 pt-4 sm:pb-6 sm:pt-6">
-        <div className="min-w-0">
-          <p className="truncate text-sm text-muted">{greeting()}, {me.username}</p>
-          <h1 className="mt-1 text-3xl font-bold tracking-tight sm:text-4xl">Для тебя</h1>
-        </div>
-        <DeviceButton />
-      </header>
-      <div className="home-launch-grid grid gap-3 px-4" data-reveal>
+      <div className="home-stage">
+        <header className="pt-safe flex min-w-0 items-center justify-between gap-3 px-4 pb-3 pt-4 sm:px-6 sm:pt-6">
+          <div className="min-w-0">
+            <p className="truncate text-sm text-muted">{greeting()}, {me.username}</p>
+            <h1 className="mt-1 text-lg font-semibold tracking-tight">Для тебя</h1>
+          </div>
+          <DeviceButton />
+        </header>
         <WaveHero />
-        <ContinueCard resume={home?.resume} loading={personal.loading} failed={!!personal.error} onRetry={() => reload()} />
       </div>
 
       <section className="pt-4" aria-labelledby="home-quick-title">
         <div className="flex flex-wrap items-center justify-between gap-2 px-4 pb-2">
           <h2 id="home-quick-title" className="text-lg font-semibold">Быстрый доступ</h2>
-          <Link to="/profile" className="text-sm text-muted hover:text-fg">Мой профиль</Link>
+          <Link to="/import" className="text-sm text-muted hover:text-fg">Перенести музыку</Link>
         </div>
-        <div className="home-quick-grid grid grid-cols-2 gap-2 px-4">
+        <div className="home-shortcuts home-quick-grid grid grid-cols-2 gap-2 px-4">
           <Shortcut to="/liked" icon="heart" title="Понравившиеся" />
           <Shortcut to="/playlists" icon="playlist" title="Плейлисты" />
+          <Shortcut to="/profile" icon="user" title="Мой профиль" />
           {pinned.map(p => <Shortcut key={p.id} to={`/playlist/${enc(p.id)}`} icon="playlist"
             title={p.name} cover={p.cover_art ? `/api/nd/cover/${enc(p.cover_art)}?size=160` : null} />)}
         </div>
@@ -103,56 +94,12 @@ export function HomePage() {
   );
 }
 
-function ContinueCard({ resume, loading, failed, onRetry }: {
-  resume?: Snapshot | null; loading: boolean; failed: boolean; onRetry: () => void;
-}) {
-  const local = useListen(s => s.track);
-  const phase = useListen(s => s.phase);
-  const position = useListen(s => Math.floor(s.position));
-  const track = local ?? resume?.queue[resume.index];
-  if (!track) return (
-    <section className="home-continue flex flex-col justify-center gap-2 rounded-3xl p-4 sm:p-6" aria-label="Начать слушать">
-      <h2 className="text-xl font-bold tracking-tight sm:text-2xl">С чего начнём?</h2>
-      {loading ? <p className="text-sm text-muted" role="status">Загружаем вашу очередь…</p> :
-        failed ? <Button small variant="ghost" className="self-start" onClick={onRetry}>Обновить очередь</Button> :
-          <Link to="/import" className="home-action inline-flex min-h-11 items-center gap-2 self-start rounded-full px-4 text-sm font-semibold">
-            <Icon name="transfer" size={17} /> Перенести музыку
-          </Link>}
-    </section>
-  );
-  const cover = local?.cover_small_url || local?.cover_url ||
-    (track.ref.startsWith('nd:') ? `/api/nd/cover/${enc(`mf-${track.ref.slice(3)}`)}?size=160` : null);
-  const label = local && phase === 'playing' ? 'Открыть плеер' : 'Продолжить';
-  return (
-    <section className="home-continue flex flex-col justify-center gap-3 rounded-3xl p-4 sm:p-6" aria-label="Продолжить прослушивание">
-      <div className="flex min-w-0 items-center gap-3">
-        <Cover src={cover} fallbacks={[local?.cover_url]} eager size={60} className="!rounded-xl" />
-        <div className="min-w-0">
-          <h2 className="text-xs font-semibold text-[#f3aeba]">Продолжить</h2>
-          <p className="truncate text-lg font-bold leading-tight sm:text-xl" title={track.title}>{track.title}</p>
-          <p className="truncate text-sm text-muted">{[track.artist, fmtDuration(local ? position : resume?.position) || '0:00'].filter(Boolean).join(' · ')}</p>
-        </div>
-      </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button icon="play" className="home-action" onClick={() => {
-          if (!local && resume) resumeRemote(resume.queue, resume.index, resume.position);
-          else if (local && phase !== 'playing' && phase !== 'resolving' && phase !== 'loading') playListening();
-          navigate('/player');
-        }}>{label}</Button>
-        <Link to="/resume" className="inline-flex min-h-11 items-center gap-1.5 rounded-full px-2 text-sm text-muted hover:text-fg">
-          <Icon name="devices" size={17} /><span>{local ? 'Устройства' : resume?.label || 'Устройства'}</span>
-        </Link>
-      </div>
-    </section>
-  );
-}
-
 function Shortcut({ to, title, icon, cover, sub }: { to: string; title: string; icon: IconName; cover?: string | null; sub?: string }) {
   return (
-    <Link to={to} data-reveal className="home-shortcut flex min-h-14 min-w-0 items-center gap-2 rounded-xl bg-white/[.04] px-2 py-2 hover:bg-white/[.08]">
+    <Link to={to} data-reveal className="flex min-h-14 min-w-0 items-center gap-2 rounded-lg px-2 py-2 hover:bg-white/[.06] max-[359px]:px-1.5">
       {cover ? <Cover src={cover} icon={icon} size={36} className="!rounded-lg" /> :
-        <span className="home-shortcut-icon grid h-9 w-9 shrink-0 place-items-center rounded-lg"><Icon name={icon} size={18} /></span>}
-      <span className="min-w-0"><span className="line-clamp-2 break-words text-sm font-semibold leading-tight" title={title}>{title}</span>
+        <span className="home-shortcut-icon grid h-9 w-9 shrink-0 place-items-center rounded-lg max-[359px]:h-8 max-[359px]:w-8"><Icon name={icon} size={18} /></span>}
+      <span className="min-w-0"><span className="line-clamp-2 break-words text-[13px] font-semibold max-[359px]:text-xs leading-tight" title={title}>{title}</span>
         {sub && <span className="block text-xs text-muted">{sub}</span>}
       </span>
     </Link>

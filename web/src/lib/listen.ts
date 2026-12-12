@@ -174,6 +174,17 @@ let audio: HTMLAudioElement | null = null;
 /** The page player's `<audio>` (null until the first track): `lib/waveAudio.ts` reads its loudness. */
 export const listenAudio = (): HTMLAudioElement | null => audio;
 let pendingSeek = 0;
+let deferredResume = false;
+let sharedResume = false;
+let resumeGeneration = 0;
+export const resumeActivity = () => resumeGeneration;
+export const hasLocalResumeActivity = () => sharedResume;
+export const isResumeDeferred = () => deferredResume;
+
+function markResumeActivity() {
+  sharedResume = true;
+  resumeGeneration++;
+}
 let resolving: AbortController | null = null;
 let prepareTimer: number | undefined;
 /** Seconds into a track after which ⏮ restarts it instead of going to the previous one. */
@@ -658,7 +669,10 @@ function finishFade() {
   if (fadingTail) { fadingTail.pause(); fadingTail.removeAttribute('src'); fadingTail.load(); releaseEffects(fadingTail); fadingTail = null; }
   if (audio) { fadeLevel(audio, 1); audio.volume = state.volume; }
 }
-function start(queue: readonly ListenTrack[], index: number, position = 0, autoplay = true, fading = false) {
+function start(queue: readonly ListenTrack[], index: number, position = 0, autoplay = true, fading = false, defer = false) {
+  deferredResume = defer;
+  if (autoplay) markResumeActivity();
+  else { sharedResume = false; resumeGeneration++; }
   cancelRecovery();
   recoveryAttempts = 0;
   waveHasPlayed = false;
@@ -677,6 +691,13 @@ function start(queue: readonly ListenTrack[], index: number, position = 0, autop
   pendingSeek = position;
   beginPlaybackDiagnostic(track.nd_song_id || track.ref.startsWith('nd:') ? 'library' : 'unknown');
   set({ track, queue, index, context: listContext, phase: autoplay ? 'resolving' : 'paused', info: null, error: null, position, duration: track.duration_s ?? 0 });
+  if (defer) {
+    a.pause();
+    a.removeAttribute('src');
+    a.load();
+    mediaSession(track);
+    return;
+  }
   lightStream = wantsLightAudio(a);
   a.src = listenStreamUrl(track.ref, lightStream);
   if (autoplay) {
@@ -958,7 +979,7 @@ export function restoreListening(account: number | null) {
       ? [...uniqueWaveTracks(saved.queue.slice(0, saved.index), [current]), current] : saved.queue.slice(0, saved.index + 1);
     const upcoming = listContext.startsWith('wave:') ? uniqueWaveTracks(saved.queue.slice(saved.index + 1), history)
       : saved.queue.slice(saved.index + 1);
-    start([...history, ...upcoming], history.length - 1, saved.position, saved.autoplay === true);
+    start([...history, ...upcoming], history.length - 1, saved.position, false, false, true);
     smartHooks?.restored();
   } catch { /* Ignore an incomplete or obsolete snapshot. */ }
 }
@@ -1215,6 +1236,8 @@ function resume() {
   const a = audio;
   const track = state.track;
   if (!a || !track) return;
+  if (deferredResume) return start(state.queue, state.index, state.position);
+  markResumeActivity();
   if (state.phase === 'error' || a.error) {
     consecutiveWaveSkips = 0;
     return start(state.queue, state.index, state.position);
@@ -1249,7 +1272,8 @@ export function setVolume(volume: number) {
 
 export function seek(seconds: number) {
   finishFade();
-  if (!audio || !Number.isFinite(seconds)) return;
+  if (!audio || !state.track || !Number.isFinite(seconds)) return;
+  markResumeActivity();
   if (audio.readyState === HTMLMediaElement.HAVE_NOTHING) pendingSeek = Math.max(0, seconds);
   else { pendingSeek = 0; audio.currentTime = seconds; }
   set({ position: seconds });
@@ -1258,6 +1282,9 @@ export function seek(seconds: number) {
 
 /** Stops and hides the player. */
 export function stopListening() {
+  resumeGeneration++;
+  deferredResume = false;
+  sharedResume = false;
   cancelRecovery();
   finishFade();
   void request('POST','/api/listen/prepare',{json:{refs:[]}}).catch(()=>{});
@@ -1362,12 +1389,14 @@ function mediaSession(track: ListenTrack) {
 
 
 /** Explicitly continue a saved device queue, preserving its order and selected position. */
-export function resumeRemote(queue: readonly ListenTrack[], index: number, position: number) {
+export function resumeRemote(queue: readonly ListenTrack[], index: number, position: number,
+  { autoplay = true, context = 'other' }: { autoplay?: boolean; context?: string } = {}) {
   if (!queue.length || index < 0 || index >= queue.length) return;
-  listContext = 'other';
-  listLaunch = newLaunch('other');
-  smartHooks?.listStarted('other');
+  listContext = context;
+  listLaunch = newLaunch(context);
+  unshuffled = null;
+  smartHooks?.listStarted(context);
   set({ smart: false });
-  start(queue, index, position);
+  start(queue, index, position, autoplay, false, !autoplay);
 }
 export const listeningDevice = () => deviceId;
