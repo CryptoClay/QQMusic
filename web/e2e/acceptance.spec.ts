@@ -132,7 +132,7 @@ test('wave replaces a failed source before the next button requests audio', asyn
   const errors = await login(page);
   await page.getByRole('button', {name:'Моя волна: слушать', exact:true}).click();
   await expect.poll(async () => (await audioState(page))?.time ?? 0).toBeGreaterThan(0.5);
-  await page.goto('/#/player');
+  await page.goto('/#/player?panel=queue');
   const queue = page.getByRole('region', {name:'Очередь', exact:true});
   await expect(queue.getByText('Рабочая замена', {exact:true})).toBeVisible();
   await expect(queue.getByText('Сломанный источник', {exact:true})).toHaveCount(0, {timeout: 12000});
@@ -206,7 +206,7 @@ test('a large favorites collection keeps bounded DOM rows and the full playback 
   await page.getByRole('button', {name:'Слушать «Избранное №0001»', exact:true}).click();
   await expect.poll(async () => (await audioState(page))?.time ?? 0).toBeGreaterThan(0.5);
   if (legacyIOS) expect(await page.evaluate(() => (window as any).__graphCalls ?? 0)).toBe(0);
-  await page.goto('/#/player');
+  await page.goto('/#/player?panel=queue');
   const queue = page.getByRole('region', {name:'Очередь', exact:true});
   await expect(queue.getByText('Далее: 1457', {exact:true})).toBeVisible();
   await expect(queue.locator('li[data-queue-index]')).toHaveCount(80);
@@ -291,9 +291,20 @@ test('mobile artwork gestures, cover fallback and automatic lyrics work together
   await expect(fallback).toBeVisible();
   await expect.poll(() => fallback.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
   expect(lyrics).toEqual([]);
-  await page.getByRole('button', {name:'Текст песни', exact:true}).click();
+  const views = page.getByRole('group', {name:'Вид плеера'});
+  const transport = page.getByRole('group', {name:'Управление воспроизведением'});
+  const centerOfTransport = () => transport.evaluate(node => node.getBoundingClientRect().top + node.clientHeight / 2);
+  await expect(views.getByRole('button', {name:'Обложка', exact:true})).toHaveAttribute('aria-pressed', 'true');
+  const initialTransportY = await centerOfTransport();
+  await views.getByRole('button', {name:'Текст песни', exact:true}).click();
   await expect(page.getByRole('button', {name:`Автоматический текст · ${first}`})).toBeVisible();
-  await page.getByRole('button', {name:'К плееру', exact:true}).click();
+  await expect(artwork).toHaveCount(0);
+  expect(Math.abs((await centerOfTransport()) - initialTransportY)).toBeLessThan(3);
+  await views.getByRole('button', {name:'Очередь', exact:true}).click();
+  await expect(page.getByRole('region', {name:'Очередь', exact:true})).toBeVisible();
+  await expect(page.getByRole('slider', {name:'Перемотка', exact:true})).toBeVisible();
+  await views.getByRole('button', {name:'Обложка', exact:true}).click();
+  await expect(artwork).toBeVisible();
   const swipe = async (dx: number, dy: number) => artwork.evaluate((node, [x, y]) => {
     node.dispatchEvent(new PointerEvent('pointerdown', {bubbles:true, pointerId:1, isPrimary:true, pointerType:'touch', clientX:160, clientY:160}));
     node.dispatchEvent(new PointerEvent('pointerup', {bubbles:true, pointerId:1, isPrimary:true, pointerType:'touch', clientX:160 + x, clientY:160 + y}));

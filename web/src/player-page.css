@@ -1,0 +1,215 @@
+.player-stage {
+  --player-surface: #1c1a1b;
+  --player-highlight: #ffb47d;
+  --player-art-size: min(100%, 330px);
+  --player-art-size: min(100%, clamp(180px, 42svh, 384px));
+  position: relative;
+  isolation: isolate;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: env(safe-area-inset-top) max(16px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  color: #f6f2f0;
+}
+
+.player-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 30% 0%, #352326 0, #171415 54%, #100f11 100%);
+}
+
+.player-backdrop img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: .14;
+  filter: blur(75px) saturate(.8);
+  transform: scale(1.16);
+}
+
+.player-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 56px;
+  max-width: 540px;
+  margin-inline: auto;
+}
+
+.player-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+  max-width: 540px;
+  margin: 8px auto 0;
+}
+
+.player-core { min-width: 0; }
+
+.player-title {
+  font-size: clamp(1.35rem, 5.5vw, 1.85rem);
+  line-height: 1.13;
+  letter-spacing: -.025em;
+  overflow-wrap: anywhere;
+}
+
+.player-artwork {
+  display: grid;
+  justify-items: center;
+  min-width: 0;
+}
+
+.player-art-window {
+  max-width: var(--player-art-size);
+  touch-action: pan-y pinch-zoom;
+}
+
+.player-art { box-shadow: 0 18px 42px #0008, 0 0 0 1px #fff1; }
+
+.player-transport { margin-top: 8px; }
+.player-stage .player-play { background: var(--player-highlight); color: #241610; }
+
+.player-views {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 3px;
+  margin-top: 12px;
+  padding: 4px;
+  border: 1px solid #ffffff15;
+  border-radius: 16px;
+  background: #100d0f78;
+}
+
+.player-views button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 44px;
+  padding: 3px;
+  border-radius: 11px;
+  color: #beb5b7;
+  font-size: .75rem;
+  font-weight: 650;
+  line-height: 1.1;
+}
+
+.player-views button svg { flex: none; }
+.player-views button:hover { color: #fff; background: #ffffff0a; }
+.player-views button[aria-pressed='true'] { color: #ffe2d1; background: #674135; }
+
+.player-utilities {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  margin-top: 10px;
+}
+
+.player-tool-link {
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  color: #beb5b7;
+}
+
+.player-tool-link:hover { color: #fff; background: #ffffff13; }
+.player-source { margin: 3px 0 0 3px; }
+
+.player-panel {
+  grid-row: 1;
+  min-width: 0;
+  position: relative;
+  min-height: 0;
+  aspect-ratio: 1;
+  max-height: 330px;
+  max-height: clamp(180px, 42svh, 384px);
+  border: 1px solid #ffffff14;
+  border-radius: 20px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--player-surface);
+}
+
+.player-stage[data-view='queue'] .player-panel { overflow: hidden; }
+.player-stage .player-panel .player-queue { position: absolute; inset: 0; max-height: none; }
+.player-panel .player-queue > :first-child { background: var(--player-surface); }
+
+.player-lyrics { padding: 14px; }
+.player-lyrics > * + * { margin-top: 10px; }
+.player-lyrics-scroll { max-height: clamp(112px, calc(42svh - 96px), 286px); overscroll-behavior: contain; }
+.player-lyric-line {
+  display: block;
+  width: 100%;
+  padding: 7px 5px;
+  text-align: start;
+  font-size: clamp(1.15rem, 4.6vw, 1.5rem);
+  font-weight: 700;
+  line-height: 1.26;
+  color: #b9aeb0;
+  overflow-wrap: anywhere;
+}
+
+button.player-lyric-line:hover { color: #fff; }
+.player-lyric-line[aria-current='true'] { color: #fff4ec; box-shadow: inset 2px 0 var(--player-highlight); }
+
+@media (min-width: 1024px) {
+  .player-stage[data-wide='true'] {
+    --player-art-size: min(100%, 460px);
+    --player-art-size: min(100%, clamp(230px, calc(100dvh - 420px), 510px));
+    padding-inline: clamp(28px, 4vw, 76px);
+  }
+
+  .player-stage[data-wide='true'] .player-header { max-width: 1450px; min-height: 76px; }
+  .player-stage[data-wide='true'] .player-layout {
+    grid-template-columns: minmax(0, .94fr) minmax(0, 1.06fr);
+    grid-template-areas: 'art panel' 'core panel';
+    grid-template-rows: max-content auto;
+    gap: 20px clamp(36px, 5vw, 86px);
+    max-width: 1310px;
+    margin-top: clamp(8px, 2dvh, 24px);
+  }
+
+  .player-stage[data-wide='true'][data-view='art'] .player-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'art' 'core';
+    max-width: 620px;
+  }
+
+  .player-stage[data-wide='true'] .player-artwork { grid-area: art; }
+  .player-stage[data-wide='true'] .player-core { grid-area: core; width: min(100%, 520px); margin-inline: auto; }
+  .player-stage[data-wide='true'] .player-title { font-size: clamp(1.65rem, 2.8vw, 2.4rem); }
+  .player-stage[data-wide='true'] .player-transport { margin-top: 12px; }
+  .player-stage[data-wide='true'] .player-views button { font-size: .875rem; }
+
+  .player-stage[data-wide='true'] .player-panel {
+    grid-area: panel;
+    aspect-ratio: auto;
+    max-height: none;
+    height: min(74vh, 950px);
+    height: clamp(340px, calc(100dvh - 128px), 950px);
+    border-radius: 24px;
+    background: #1c191be8;
+  }
+
+  .player-stage[data-wide='true'] .player-lyrics { padding: clamp(18px, 2vw, 32px); }
+  .player-stage[data-wide='true'] .player-lyrics-scroll { max-height: clamp(220px, calc(100dvh - 258px), 800px); }
+  .player-stage[data-wide='true'] .player-lyric-line { padding: 12px 12px; font-size: clamp(1.55rem, 2.8vw, 2.8rem); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .player-views button { transition: background .18s ease-out, color .18s ease-out; }
+  .player-panel { animation: player-panel-in .18s ease-out; }
+  .player-lyric-line { transition: color .22s ease-out; }
+}
+
+@keyframes player-panel-in {
+  from { opacity: .55; transform: translateY(5px); }
+}

@@ -211,7 +211,7 @@ export function MusicTrack({
     setBusy(false);
   };
   return (
-    <section className={immersive ? 'space-y-5 p-5' : 'space-y-4 rounded-2xl border border-line bg-surface p-4'} aria-label="Текст, версия и заметки">
+    <section className={immersive ? 'player-lyrics' : 'space-y-4 rounded-2xl border border-line bg-surface p-4'} aria-label="Текст, версия и заметки">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-semibold">{immersive ? 'Текст песни' : 'Текст и версия трека'}</h2>
         <Button small disabled={!res.data || res.loading} onClick={begin}>
@@ -229,7 +229,7 @@ export function MusicTrack({
               {labels[res.data.version.status] ?? labels.unknown}
             </p>
             {res.data.version.note && <p className="text-sm text-muted">{res.data.version.note}</p>}
-            <div ref={lyricBox} className={immersive ? 'max-h-[55dvh] space-y-5 overflow-y-auto' : 'max-h-80 space-y-3 overflow-y-auto'} aria-label="Текст песни" onTouchMove={holdScroll} onWheel={holdScroll}>
+            <div ref={lyricBox} className={immersive ? 'player-lyrics-scroll overflow-y-auto' : 'max-h-80 space-y-3 overflow-y-auto'} aria-label="Текст песни" onTouchMove={holdScroll} onWheel={holdScroll}>
               {lines.length ? (
                 lines.map((line, i) => (
                   <button
@@ -242,13 +242,13 @@ export function MusicTrack({
                       onSeek?.(line.time);
                     }}
                     aria-current={i === active ? 'true' : undefined}
-                    className={`block w-full text-left ${immersive ? 'text-xl font-semibold leading-relaxed' : 'leading-7'} ${i === active ? 'font-semibold text-accent' : 'text-muted'}`}
+                    className={immersive ? 'player-lyric-line' : `block w-full text-left leading-7 ${i === active ? 'font-semibold text-accent' : 'text-muted'}`}
                   >
                     {line.text || '♪'}
                   </button>
                 ))
               ) : (
-                <p className={immersive ? 'whitespace-pre-wrap text-xl font-semibold leading-relaxed text-white/75' : 'whitespace-pre-wrap leading-7 text-muted'}>
+                <p className={immersive ? 'player-lyric-line whitespace-pre-wrap' : 'whitespace-pre-wrap leading-7 text-muted'}>
                   {lyric.plain || (shouldFind && automatic.loading ? 'Ищем текст…' :
                     fromSource?.instrumental ? 'Инструментальная запись' :
                     shouldFind && automatic.error ? 'Не удалось загрузить текст.' : 'Текст не найден.') }
