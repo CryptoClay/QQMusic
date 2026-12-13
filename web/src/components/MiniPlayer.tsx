@@ -10,7 +10,7 @@ import { Link, enc } from '../lib/router';
 import { LikeButton } from './LikeButton';
 import { usePreparation } from './Preparation';
 import { TrackMenuButton } from './TrackMenu';
-import { MusicTrack } from './MusicTrack';
+import { MusicTrackContent, useTrackLyrics } from './MusicTrack';
 import { PlayerQueue } from './PlayerQueue';
 import { PlayButton, SeekBar, Transport, VolumeControl } from './PlayerControls';
 import { Cover, IconButton, Sheet, cx } from './ui';
@@ -32,6 +32,15 @@ export function MiniPlayer({ guest = false }: { guest?: boolean }) {
   const suppressClick = useRef(false);
   const desktop = useDesktop();
   const shown = !!track;
+  const lyrics = useTrackLyrics({
+    refId: guest || track?.public_stream ? undefined : track?.ref, title: track?.title, artist: track?.artist,
+    autoArtist: info?.artist, autoTitle: info?.title, duration: info?.duration_s ?? (duration || track?.duration_s) ?? undefined,
+    playedRef: info?.ref, resolvedKey: `${info?.kind}:${info?.provider}:${info?.page_url}:${info?.nd_song_id}`,
+  }, (phase !== 'resolving' && phase !== 'loading') || panel === 'lyrics');
+  const showLyrics = !guest && !track?.public_stream && !lyrics.missing;
+  useEffect(() => {
+    if (panel === 'lyrics' && !showLyrics) setPanel(null);
+  }, [panel, showLyrics]);
   const preparing = usePreparation(track?.public_stream ? undefined : track?.ref, !recovering && (phase === 'resolving' || phase === 'loading'));
   useEffect(() => {
     if (!shown) setPanel(null);
@@ -50,7 +59,7 @@ export function MiniPlayer({ guest = false }: { guest?: boolean }) {
   }, [shown, desktop]);
   if (!track) return null;
   const source =
-    info?.kind === 'full'
+    track.public_preview ? 'Превью · 30 сек' : info?.kind === 'full'
       ? providerLabel(info.provider)
       : info?.kind === 'library'
         ? 'В библиотеке'
@@ -147,7 +156,7 @@ export function MiniPlayer({ guest = false }: { guest?: boolean }) {
       inPlayer
       extra={[
         { icon: 'queue', label: 'Очередь воспроизведения', onClick: () => setPanel('queue') },
-        { icon: 'lyrics', label: 'Текст песни', onClick: () => setPanel('lyrics') },
+        ...(showLyrics ? [{ icon: 'lyrics' as const, label: 'Текст песни', onClick: () => setPanel('lyrics') }] : []),
         { icon: 'timer', label: 'Таймер сна', onClick: () => openPlayerTool('sleep') },
         { icon: 'devices', label: 'Устройства и управление', onClick: () => openPlayerTool('devices') },
         { icon: 'keyboard', label: 'Горячие клавиши', onClick: () => openPlayerTool('shortcuts') },
@@ -164,8 +173,8 @@ export function MiniPlayer({ guest = false }: { guest?: boolean }) {
         aria-label="Прослушивание"
         className={
           desktop
-            ? cx('fixed bottom-0 right-0 z-40 px-4 pb-3', guest ? 'left-0' : 'left-[238px]')
-            : cx('fixed inset-x-0 z-40 mx-auto max-w-2xl px-2 pb-2', guest ? 'bottom-[env(safe-area-inset-bottom)]' : 'bottom-[calc(var(--tabbar-h)+env(safe-area-inset-bottom))]')
+            ? 'fixed bottom-0 left-[238px] right-0 z-40 px-4 pb-3'
+            : 'fixed inset-x-0 bottom-[calc(var(--tabbar-h)+env(safe-area-inset-bottom))] z-40 mx-auto max-w-2xl px-2 pb-2'
         }
       >
         <div
@@ -183,7 +192,7 @@ export function MiniPlayer({ guest = false }: { guest?: boolean }) {
                 {like}
               </div>
               <div className="min-w-0 space-y-1">
-                <Transport />
+                <Transport showRepeat={!guest} />
                 <SeekBar compact />
               </div>
               <div className="flex items-center justify-end gap-0.5">
@@ -195,7 +204,7 @@ export function MiniPlayer({ guest = false }: { guest?: boolean }) {
                     <VolumeControl />
                   </span>
                 </div>
-                {!shared && <IconButton
+                {showLyrics && <IconButton
                   icon="lyrics"
                   label="Текст песни"
                   aria-pressed={panel === 'lyrics'}
@@ -236,7 +245,7 @@ export function MiniPlayer({ guest = false }: { guest?: boolean }) {
               <div className="flex items-center gap-1 pb-1 pl-3 pr-1">
                 <div className="min-w-0 flex-1"><SeekBar compact /></div>
                 {!guest && <div className="flex shrink-0 items-center">
-                  {!shared && <IconButton icon="lyrics" label="Текст песни" size={18} onClick={() => setPanel('lyrics')} />}
+                  {showLyrics && <IconButton icon="lyrics" label="Текст песни" size={18} onClick={() => setPanel('lyrics')} />}
                   <IconButton icon="queue" label="Очередь воспроизведения" size={19} onClick={() => setPanel('queue')} />
                 </div>}
               </div>
@@ -252,7 +261,7 @@ export function MiniPlayer({ guest = false }: { guest?: boolean }) {
         {panel === 'queue' ? (
           <PlayerQueue />
         ) : panel === 'lyrics' ? (
-          <MusicTrack
+          <MusicTrackContent
             key={track.ref}
             refId={track.ref}
             title={track.title}
@@ -260,8 +269,7 @@ export function MiniPlayer({ guest = false }: { guest?: boolean }) {
             position={position}
             duration={duration}
             onSeek={seek}
-            playedRef={info?.ref}
-            resolvedKey={`${info?.kind}:${info?.provider}:${info?.nd_song_id}`}
+            lyrics={lyrics}
           />
         ) : null}
       </Sheet>

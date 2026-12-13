@@ -335,7 +335,7 @@ test('mobile artwork gestures, cover fallback and automatic lyrics work together
   const fallback = artwork.locator('img[src$="size=300"]');
   await expect(fallback).toBeVisible();
   await expect.poll(() => fallback.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
-  expect(lyrics).toEqual([]);
+  await expect.poll(() => lyrics.includes(first)).toBe(true);
   const transport = page.getByRole('group', {name:'Управление воспроизведением'});
   await expect(transport.getByRole('button', {name:'Не нравится', exact:true})).toBeVisible();
   await expect(transport.getByRole('button', {name:/понравившихся|понравившиеся/})).toBeVisible();
@@ -346,11 +346,14 @@ test('mobile artwork gestures, cover fallback and automatic lyrics work together
   await expect(artwork).toHaveCount(0);
   const stage = page.locator('.player-stage');
   await expect(stage).toHaveAttribute('data-lyrics-quiet', 'true');
-  await expect(transport).toBeVisible();
+  await expect(transport).toBeHidden();
+  await expect(stage.locator('.player-fold')).toHaveAttribute('inert', '');
   await page.getByRole('button', {name:'Строка 2', exact:true}).tap();
   await expect(stage).toHaveAttribute('data-lyrics-quiet', 'false');
+  await expect(transport).toBeVisible();
   await expect.poll(async () => (await audioState(page))?.time ?? 0).toBeGreaterThanOrEqual(12);
   const lyricsScroll = stage.locator('.player-lyrics-scroll');
+  await expect(lyricsScroll.locator('[aria-current="true"]')).toHaveCSS('border-inline-start-width', '2px');
   await lyricsScroll.evaluate((node) => {
     node.dispatchEvent(new WheelEvent('wheel', {bubbles:true, deltaY:300}));
     node.scrollTop = node.scrollHeight;
@@ -689,7 +692,8 @@ test('sharing a library track copies a guest link without navigating away', asyn
     expect((await guest.request.get('/api/public/' + token + '/cover')).ok()).toBeTruthy();
     await shared.goto(link);
     await expect(shared).toHaveURL(/#\/home\?share=/);
-    await expect(shared.getByRole('heading', {name:'Главная'})).toBeVisible();
+    await expect(shared.getByRole('heading', {name:'Твоя частота', exact:true})).toBeVisible();
+    await expect(shared.getByRole('button', {name:'Регистрация', exact:true})).toBeVisible();
     const player = shared.getByRole('region', {name: 'Прослушивание'});
     await expect(player).toBeVisible();
     const play = player.getByRole('button', {name:'Слушать', exact:true});
@@ -698,6 +702,25 @@ test('sharing a library track copies a guest link without navigating away', asyn
     await stream;
     await expect.poll(async () => (await audioState(shared))?.time ?? 0).toBeGreaterThan(0.3);
     await expect(shared.getByText('Это снимок выбранной музыки', {exact:false})).toHaveCount(0);
+    await shared.getByRole('link', {name:'Библиотека', exact:true}).click();
+    const signIn = shared.getByRole('dialog', {name:'Вход в QQMusic'});
+    await expect(signIn).toBeVisible();
+    await expect(shared).toHaveURL(/#\/home\?share=/);
+    const before = (await audioState(shared))!.time;
+    await expect.poll(async () => (await audioState(shared))?.time ?? 0).toBeGreaterThan(before + 0.1);
+    await signIn.getByRole('button', {name:'Закрыть', exact:true}).last().click();
+    await shared.getByRole('button', {name:'Регистрация', exact:true}).click();
+    const signUp = shared.getByRole('dialog', {name:'Регистрация', exact:true});
+    await expect(signUp.getByRole('button', {name:'Создать аккаунт', exact:true})).toBeVisible();
+    await signUp.getByRole('button', {name:'Закрыть', exact:true}).last().click();
+    await shared.evaluate(() => (window as any).__qqmAudio.dispatchEvent(new Event('ended')));
+    await expect(signIn).toBeVisible();
+    await signIn.getByRole('textbox', {name:'Имя или почта'}).fill('listener');
+    await signIn.getByRole('textbox', {name:'Пароль', exact:true}).fill('test');
+    await signIn.getByRole('button', {name:'Войти', exact:true}).click();
+    await expect(signIn).toHaveCount(0);
+    await expect(shared.getByRole('heading', {name:'Для тебя', exact:true})).toBeVisible();
+    await expect(player).toBeVisible();
     await page.goto(link);
     await expect(page).toHaveURL(/#\/home\?share=/);
     await expect(page.getByRole('heading', {name:'Твоя частота', exact:true})).toBeVisible();
@@ -731,12 +754,14 @@ test('a catalog track link opens the selected recording after sign-in', async ({
       ref:'dz:1458', kind:'full', title:'Избранное №1458', artist:'Альфа', duration_s:200,
     }}));
     await shared.goto(link);
-    await expect(shared.getByText('Войдите, чтобы послушать «Избранное №1458»')).toBeVisible();
-    await shared.getByRole('textbox', {name:'Имя или почта'}).fill('listener');
-    await shared.getByRole('textbox', {name:'Пароль', exact:true}).fill('test');
+    await expect(shared.getByRole('heading', {name:'Твоя частота', exact:true})).toBeVisible();
+    await shared.getByRole('button', {name:'Войти и слушать', exact:true}).click();
+    const signIn = shared.getByRole('dialog', {name:'Вход в QQMusic'});
+    await signIn.getByRole('textbox', {name:'Имя или почта'}).fill('listener');
+    await signIn.getByRole('textbox', {name:'Пароль', exact:true}).fill('test');
     const stream = shared.waitForRequest(r => new URL(r.url()).pathname === '/api/listen/stream'
       && new URL(r.url()).searchParams.get('ref') === 'dz:1458');
-    await shared.getByRole('button', {name:'Войти', exact:true}).click();
+    await signIn.getByRole('button', {name:'Войти', exact:true}).click();
     await expect(shared).toHaveURL(/#\/home\?track=/);
     await expect(shared.getByRole('region', {name:'Прослушивание'}).getByText('Избранное №1458', {exact:true})).toBeVisible();
     await stream;
@@ -862,4 +887,57 @@ test('collections restore the filtered list and show recent albums and playlists
   const shortcuts = page.locator('.track-interactive').first().locator('.track-hover-actions');
   await expect(shortcuts).toHaveCSS('opacity', '1');
   await expect(shortcuts.getByRole('button', {name:'Добавить в плейлист', exact:true})).toBeVisible();
+});
+
+
+test('catalog share allows its official preview as a guest and can be revoked', async ({page, browser}, testInfo) => {
+  test.skip(testInfo.project.name !== 'chromium', 'guest catalog API coverage');
+  await login(page);
+  const result = await page.request.post('/api/community/shares', {data:{kind:'track', id:'dz:995533000'}});
+  expect(result.ok()).toBeTruthy();
+  const {id, preview_url} = await result.json();
+  const token = preview_url.split('/').pop();
+  const guest = await browser.newContext({baseURL: testInfo.project.use.baseURL, viewport: page.viewportSize()});
+  try {
+    const metadata = await guest.request.get('/api/public/' + token);
+    expect(await metadata.json()).toMatchObject({tracks:[{uid:'preview', duration_s:30, preview:true}]});
+    const range = await guest.request.get('/api/public/' + token + '/audio/preview', {headers:{Range:'bytes=0-31'}});
+    expect(range.status()).toBe(206);
+    expect((await range.body()).length).toBe(32);
+    expect((await guest.request.get('/api/listen/preview?ref=dz%3A995533000')).status()).toBe(401);
+    expect((await guest.request.get('/api/public/' + token + '/audio/other')).status()).toBe(404);
+    const shared = await guest.newPage();
+    await audioProbe(shared);
+    await shared.goto(preview_url);
+    const player = shared.getByRole('region', {name:'Прослушивание'});
+    await expect(player.getByText('Гостевое превью', {exact:true})).toBeVisible();
+    const play = player.getByRole('button', {name:'Слушать', exact:true});
+    await expect(play.or(player.getByRole('button', {name:'Пауза', exact:true}))).toBeVisible();
+    if (await play.isVisible()) await play.click();
+    await expect.poll(async () => (await audioState(shared))?.time ?? 0).toBeGreaterThan(0.3);
+    await expect(shared.getByRole('button', {name:'Слушать полную версию', exact:true})).toHaveCount(0);
+    expect((await page.request.delete('/api/community/shares/' + id)).ok()).toBeTruthy();
+    expect((await guest.request.get('/api/public/' + token + '/audio/preview')).status()).toBe(404);
+  } finally { await guest.close(); }
+});
+
+
+test('confirmed missing lyrics hide the lyrics control in both players', async ({page}, testInfo) => {
+  test.skip(testInfo.project.name !== 'webkit-mobile', 'mobile player controls');
+  await page.setExtraHTTPHeaders({'x-qqmusic-fixture':'missing-lyrics'});
+  await audioProbe(page);
+  await login(page);
+  await playlist(page);
+  const foundMissing = () => page.waitForResponse(response => response.url().includes('/api/music/lyrics/find?') && response.ok());
+  const miniSearch = foundMissing();
+  await page.getByRole('button', {name:'Слушать', exact:true}).first().click();
+  await miniSearch;
+  const mini = page.getByRole('region', {name:'Прослушивание'});
+  await expect(mini).toBeVisible();
+  await expect(mini.getByRole('button', {name:'Текст песни', exact:true})).toHaveCount(0);
+  const fullSearch = foundMissing();
+  await page.goto('/#/player?panel=lyrics');
+  await fullSearch;
+  await expect(page.locator('[data-player-swipe]')).toBeVisible();
+  await expect(page.getByRole('button', {name:'Текст песни', exact:true})).toHaveCount(0);
 });

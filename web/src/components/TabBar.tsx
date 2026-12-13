@@ -18,7 +18,9 @@ const TABS: Array<{ id: Tab; to: string; label: string; icon: IconName }> = [
 /** Unknown sections fall back to «Ещё». */
 const shownTab = (t: Tab | null): Tab | null => (t && !TABS.some((x) => x.id === t) ? 'more' : t);
 
-export function TabBar({ active: routeTab, last }: { active: Tab | null; last: Partial<Record<Tab, string>> }) {
+export function TabBar({ active: routeTab, last, onRestricted }: {
+  active: Tab | null; last: Partial<Record<Tab, string>>; onRestricted?: () => void;
+}) {
   const activeDownloads = useActiveDownloads();
   if (EMBEDDED) return null; // the Android app shows its own navigation
   const active = shownTab(routeTab);
@@ -32,12 +34,16 @@ export function TabBar({ active: routeTab, last }: { active: Tab | null; last: P
             <li key={t.id} className="flex-1">
               <Link
                 to={on ? t.to : (last[t.id] ?? t.to)}
+                onClick={onRestricted ? event => {
+                  event.preventDefault();
+                  if (t.id !== 'home') onRestricted();
+                } : undefined}
                 aria-current={on ? 'page' : undefined}
                 className={cx('relative flex h-16 flex-col items-center justify-center gap-1 text-[11px] transition-colors', on ? 'text-fg' : 'text-dim hover:text-muted')}
               >
                 <span className="relative">
                   <Icon name={t.icon} size={24} stroke={on ? 2.4 : 2} />
-                  {t.id === 'downloads' && activeDownloads > 0 && (
+                  {!onRestricted && t.id === 'downloads' && activeDownloads > 0 && (
                     <span className="absolute -right-2.5 -top-1.5 min-w-4 rounded-full bg-accent px-1 text-center text-[10px] font-bold leading-4 text-on-accent">
                       {activeDownloads > 99 ? '99+' : activeDownloads}
                     </span>

@@ -13,7 +13,7 @@ import { Overlays } from './components/Overlays';
 import { TabBar, type Tab } from './components/TabBar';
 import { DesktopShell } from './components/DesktopShell';
 import { useDesktop } from './lib/desktop';
-import { Button, ErrorState, PageHeader, Spinner, cx } from './components/ui';
+import { ErrorState, Spinner, cx } from './components/ui';
 import { STANDALONE } from './lib/embedded';
 import { hubEvents } from './lib/events';
 import { listenAll, restoreListening, stopListening } from './lib/listen';
@@ -44,7 +44,7 @@ import { NextcloudPage } from './pages/Nextcloud';
 import { LibraryHealthPage } from './pages/LibraryHealth';
 import { CommunityPage, RequestsPage, InboxPage, CommunityPlaylistsPage, CommunityPlaylistPage, PublishedPlaylistsPage, ResumePage, VersionsPage, LimitsPage, SharesPage } from './pages/Community';
 import { CommunitySync } from './lib/community';
-import { SharedPlayback, linkedTrack } from './pages/PublicShare';
+import { GuestShareHome, SharedPlayback, linkedTrack } from './pages/PublicShare';
 import { SourcesPage } from './pages/Sources';
 import { PlayerPage } from './pages/Player';
 import { PlaylistsPage } from './pages/Playlists';
@@ -162,7 +162,6 @@ export function App() {
 function PrivateApp({ route, token, routeRedirecting }: { route: Route; token?: string; routeRedirecting: boolean }) {
   const [me, setMe] = useState<MeOut | null | undefined>(undefined);
   const [bootError, setBootError] = useState<string>();
-  const [signIn, setSignIn] = useState(false);
   const launched = useRef('');
   const queueKey = token ?? '';
   const desktop = useDesktop();
@@ -191,15 +190,14 @@ function PrivateApp({ route, token, routeRedirecting }: { route: Route; token?: 
   }, []);
 
   useEffect(boot, [boot]);
-  useEffect(() => { setSignIn(false); }, [token]);
 
   useEffect(() => {
     const account = me?.id ?? null;
     setListeningAccount(account);
     restoreMusic(account);
-    restoreListening(account);
+    restoreListening(account, !!token);
     restoreWave(account);
-  }, [me]);
+  }, [me, token]);
 
   useEffect(() => {
     const onUnauthorized = () => {
@@ -268,13 +266,8 @@ function PrivateApp({ route, token, routeRedirecting }: { route: Route; token?: 
   }
 
   if (me === null) {
-    if (token && !signIn) return <>
-      <main className="mx-auto min-h-dvh max-w-2xl">
-        <PageHeader title="Главная" right={<Button small onClick={() => setSignIn(true)}>Войти</Button>} />
-        <SharedPlayback key={queueKey} token={token} onSignIn={() => setSignIn(true)} />
-        <PlayerSpacer />
-      </main>
-      <MiniPlayer guest />
+    if (token || trackFromLink) return <>
+      <GuestShareHome key={token ?? trackFromLink?.ref} token={token} linked={trackFromLink} onLogin={setMe} />
       <Overlays />
     </>;
     return (

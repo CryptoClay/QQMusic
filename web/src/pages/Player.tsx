@@ -3,7 +3,7 @@ import { openPlayerTool } from '../lib/playerTools';
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../components/Icon';
 import { LikeButton } from '../components/LikeButton';
-import { MusicTrack } from '../components/MusicTrack';
+import { MusicTrackContent, useTrackLyrics } from '../components/MusicTrack';
 import { PlayerQueue } from '../components/PlayerQueue';
 import { RepeatButton, SeekBar, ShuffleButton, Transport, VolumeControl } from '../components/PlayerControls';
 import { TrackMenuButton } from '../components/TrackMenu';
@@ -44,7 +44,14 @@ export function PlayerPage() {
   const [busy, setBusy] = useState(false);
   const desktop = useDesktop();
   const requestedView = requestedPanel === 'queue' || requestedPanel === 'lyrics' || requestedPanel === 'art' ? requestedPanel : null;
-  const view = viewOverride?.request === requestedPanel ? viewOverride.view : requestedView ?? (desktop ? 'queue' : 'art');
+  const requested = viewOverride?.request === requestedPanel ? viewOverride.view : requestedView ?? (desktop ? 'queue' : 'art');
+  const lyrics = useTrackLyrics({
+    refId: track?.public_stream ? undefined : track?.ref, artist: track?.artist, title: track?.title,
+    autoArtist: info?.artist, autoTitle: info?.title, duration: info?.duration_s ?? track?.duration_s ?? undefined,
+    playedRef: info?.ref, resolvedKey: `${info?.kind}:${info?.provider}:${info?.page_url}:${info?.nd_song_id}`,
+  }, !waiting || requested === 'lyrics');
+  const hasLyricsButton = !track?.public_stream && !lyrics.missing;
+  const view = requested === 'lyrics' && !hasLyricsButton ? 'art' : requested;
   const showArtwork = desktop || view === 'art';
   const togglePanel = (panel: 'queue' | 'lyrics') => setViewOverride({ request: requestedPanel, view: view === panel ? 'art' : panel });
   const [lyricsReady, setLyricsReady] = useState(false);
@@ -110,7 +117,9 @@ export function PlayerPage() {
   return (
     <div className="player-stage" data-view={view} data-wide={desktop} data-lyrics-quiet={controlsHidden}
       onPointerDownCapture={mobileLyrics && !controlsHidden ? showControls : undefined}
-      onFocusCapture={mobileLyrics && !controlsHidden ? showControls : undefined}
+      onFocusCapture={mobileLyrics ? event => {
+        if (!controlsHidden || event.target.matches(':focus-visible')) showControls();
+      } : undefined}
       onBlurCapture={mobileLyrics && !controlsHidden ? showControls : undefined}
     >
       <div className="player-backdrop" aria-hidden="true">
@@ -254,7 +263,7 @@ export function PlayerPage() {
               ]}
             />
           </div>
-          <div className="player-fold">
+          <div className="player-fold" inert={controlsHidden}>
             <div className="player-fold-content">
               <div className="mt-2"><SeekBar /></div>
               {phase !== 'error' && <div className="player-transport"><Transport large showRepeat={false} edgeActions={desktop ? undefined : {
@@ -281,10 +290,10 @@ export function PlayerPage() {
                 <div className="player-views" role="group" aria-label="Дополнительные кнопки плеера">
                   <RepeatButton large />
                   <IconButton icon="sliders" size={21} label="Качество звука" onClick={() => openPlayerTool('quality')} />
-                  <IconButton icon="lyrics" label="Текст песни" aria-pressed={view === 'lyrics'} onClick={() => togglePanel('lyrics')} />
+                  {hasLyricsButton && <IconButton icon="lyrics" label="Текст песни" aria-pressed={view === 'lyrics'} onClick={() => togglePanel('lyrics')} />}
                   {!desktop && context === 'liked' && <ShuffleButton large />}
                 </div>
-                <div className="player-utilities" inert={controlsHidden}>
+                <div className="player-utilities">
                   <div className="flex items-center gap-1">
                     {owned || downloaded ? (
                       <span className="flex items-center gap-1.5 text-xs text-muted">
@@ -327,11 +336,8 @@ export function PlayerPage() {
                 refId={track.ref}
                 title={track.title}
                 artist={track.artist}
-                autoArtist={info?.artist}
-                autoTitle={info?.title}
                 duration={info?.duration_s ?? track.duration_s ?? undefined}
-                playedRef={info?.ref}
-                resolvedKey={`${info?.kind}:${info?.provider}:${info?.page_url}:${info?.nd_song_id}`}
+                lyrics={lyrics}
                 onLyricsReady={setLyricsReady}
               />
             )}
@@ -357,10 +363,10 @@ function DislikeTrackButton({ track }: { track: DislikeTarget }) {
   );
 }
 
-function PlayerLyrics(props: Pick<Parameters<typeof MusicTrack>[0],
-  'refId' | 'artist' | 'title' | 'autoArtist' | 'autoTitle' | 'duration' | 'playedRef' | 'resolvedKey' | 'onLyricsReady'>) {
+function PlayerLyrics(props: Pick<Parameters<typeof MusicTrackContent>[0],
+  'refId' | 'artist' | 'title' | 'duration' | 'onLyricsReady' | 'lyrics'>) {
   const position = useListen(s => s.position);
-  return <MusicTrack {...props} immersive position={position} onSeek={seek} />;
+  return <MusicTrackContent {...props} immersive position={position} onSeek={seek} />;
 }
 
 function contextLabel(context: string): string {

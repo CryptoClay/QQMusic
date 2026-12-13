@@ -36,6 +36,7 @@ import { wantsLightAudio } from './streamQuality';
 export interface ListenTrack {
   ref: string;
   public_stream?: string;
+  public_preview?: boolean;
   /** the library song, when the track is one: the Hub knows a playlist's song by this id (`idOf`) */
   nd_song_id?: string | null;
   /** a recommendation of the smart shuffle (`lib/smartShuffle.ts`): ✨ in the player and the queue; `label` — «Рекомендация
@@ -437,6 +438,11 @@ function el(): HTMLAudioElement {
     if (audio !== a) return;
     reportEnd(true);
     if (stopAfterTrack) { stopAfterTrack=false;set({phase:'ended'});window.dispatchEvent(new Event('qqmusic:sleep-ended'));return; }
+    if (state.track?.public_stream && listeningAccount() === null) {
+      if (hasNext(state)) start(state.queue, state.index + 1);
+      else set({ phase: 'ended' });
+      return;
+    }
     if (state.repeat === 'one') start(state.queue, state.index);
     else if (hasNext(state)) start(state.queue, state.index + 1);
     else if (state.repeat === 'all' && !onWave()) start(state.queue, 0);
@@ -984,12 +990,12 @@ function persistListening(force = false) {
 }
 
 /** Restore only after /me confirms the account. Native Android playback owns its own session. */
-export function restoreListening(account: number | null) {
+export function restoreListening(account: number | null, preserveShared = false) {
   if (sessionAccount === account) return;
   if (sessionAccount !== null) stopListening();
   resetPlaybackDiagnostics();
   sessionAccount = account;
-  if (account === null || canPlayAll()) return;
+  if (account === null || canPlayAll() || (preserveShared && state.track?.public_stream)) return;
   try {
     const saved = JSON.parse(clientStorage.getItem(SESSION_KEY + account) ?? 'null') as SavedSession | null;
     const validTrack = (t: ListenTrack) => t && typeof t.ref === 'string' && !!t.ref && typeof t.title === 'string' && typeof t.artist === 'string';

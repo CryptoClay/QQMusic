@@ -223,11 +223,21 @@ button.player-lyric-line:hover { color: #fff; }
 }
 
 .player-panel--lyrics [data-reading] button.player-lyric-line[data-near] { opacity: .7; }
-.player-panel--lyrics [data-reading] .player-lyric-line[aria-current='true'],
+.player-panel--lyrics [data-reading] .player-lyric-line {
+  border-inline-start: 2px solid transparent;
+  padding-inline-start: .45em;
+}
+
+.player-panel--lyrics [data-reading] .player-lyric-line[aria-current='true'] {
+  opacity: 1;
+  border-inline-start-color: var(--color-accent);
+  color: #fff4ec;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--color-accent) 9%, transparent), transparent 86%);
+  box-shadow: none;
+}
+
 .player-panel--lyrics [data-reading] .player-lyric-line:focus-visible {
   opacity: 1;
-  color: #fff4ec;
-  box-shadow: none;
 }
 
 .player-panel--lyrics [data-reading] p.player-lyric-line { opacity: 1; }
@@ -258,10 +268,18 @@ button.player-lyric-line:hover { color: #fff; }
   opacity: 1;
 }
 
-.player-stage[data-wide='false'][data-view='lyrics'] .player-track-info { margin-bottom: 0; }
+.player-stage[data-wide='false'][data-view='lyrics'][data-lyrics-quiet='true'] .player-fold {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
 
-.player-stage[data-lyrics-quiet='true'] .player-utilities,
-.player-stage[data-lyrics-quiet='true'] .player-source,
+.player-stage[data-wide='false'][data-view='lyrics'] .player-track-info { margin-bottom: 0; }
+.player-stage[data-wide='false'][data-view='lyrics'][data-lyrics-quiet='true'] .player-track-info {
+  margin-bottom: clamp(24px, 10vh, 92px);
+}
+
 .player-stage[data-lyrics-quiet='true'] .player-lyrics-heading,
 .player-stage[data-lyrics-quiet='true'] .player-lyrics [data-lyric-source] {
   opacity: 0;
@@ -269,8 +287,11 @@ button.player-lyric-line:hover { color: #fff; }
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  .player-stage[data-wide='false'][data-view='lyrics'] .player-fold {
+    transition: grid-template-rows .32s ease, opacity .23s ease, visibility .23s;
+  }
   .player-reading-cover { transition: width .32s ease, opacity .23s ease, margin-inline-end .32s ease; }
-  .player-utilities, .player-source,
+  .player-stage[data-view='lyrics'] .player-track-info { transition: margin-bottom .32s ease; }
   .player-panel--lyrics .player-lyrics-heading, .player-lyrics [data-lyric-source] {
     transition: opacity .23s ease, visibility .23s;
   }

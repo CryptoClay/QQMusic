@@ -55,51 +55,76 @@ const labels: Record<string, string> = {
   original: 'Оригинал · подтверждено',
   edited: 'Изменённая версия · подтверждено',
 };
-export function MusicTrack({
-  refId,
-  artist,
-  title,
-  autoArtist,
-  autoTitle,
-  duration,
-  position = 0,
-  onSeek,
-  playedRef,
-  resolvedKey,
-  immersive = false,
-  onLyricsReady,
-}: {
-  refId: string;
-  artist: string;
-  title: string;
+interface LyricsRequest {
+  refId?: string;
+  artist?: string;
+  title?: string;
   autoArtist?: string;
   autoTitle?: string;
   duration?: number;
-  position?: number;
-  onSeek?: (time: number) => void;
   playedRef?: string;
   resolvedKey?: string;
-  immersive?: boolean;
-  onLyricsReady?: (ready: boolean) => void;
-}) {
-  const { me } = useSession();
-  const res = useAsync(
-    (signal) =>
-      request<TrackData>('GET', withQuery('/api/music/track', { ref: refId, played_ref: playedRef }), {
-        signal,
-      }),
-    [refId, playedRef, resolvedKey],
-  );
-  const searchArtist = autoArtist?.trim() || artist.trim();
-  const searchTitle = autoTitle?.trim() || title.trim();
-  const savedLyrics = res.data?.lyrics;
-  const shouldFind = !!(savedLyrics && !savedLyrics.plain && !savedLyrics.synced && searchArtist && searchTitle);
-  const automatic = useAsync((signal) => lookupLyrics(searchArtist, searchTitle, duration, signal),
-    [searchArtist, searchTitle, duration], shouldFind);
-  const fromSource = shouldFind && !automatic.loading && !automatic.error ? automatic.data : undefined;
-  const lyric = savedLyrics && (savedLyrics.plain || savedLyrics.synced) ? savedLyrics : {
+}
+
+export function useTrackLyrics({ refId, artist, title, autoArtist, autoTitle, duration, playedRef, resolvedKey }: LyricsRequest,
+                               automaticEnabled = true) {
+  const key = JSON.stringify([refId, playedRef, resolvedKey]);
+  const res = useAsync(async signal => ({
+    key,
+    data: await request<TrackData>('GET', withQuery('/api/music/track', { ref: refId, played_ref: playedRef }), { signal }),
+  }), [key], !!refId);
+  const { reload } = res;
+  useEffect(() => {
+    if (!refId) return;
+    const changed = (event: Event) => {
+      if ((event as CustomEvent<string>).detail === refId) reload(true);
+    };
+    window.addEventListener('qqmusic:lyrics-changed', changed);
+    return () => window.removeEventListener('qqmusic:lyrics-changed', changed);
+  }, [refId, reload]);
+  const data = res.data?.key === key ? res.data.data : undefined;
+  const searchArtist = autoArtist?.trim() || artist?.trim() || '';
+  const searchTitle = autoTitle?.trim() || title?.trim() || '';
+  const searchDuration = duration && Number.isFinite(duration) ? Math.min(3600, Math.max(1, Math.round(duration))) : undefined;
+  const searchKey = JSON.stringify([key, searchArtist, searchTitle, searchDuration]);
+  const savedLyrics = data?.lyrics;
+  const hasSaved = !!(savedLyrics?.plain.trim() || savedLyrics?.synced.trim());
+  const shouldFind = !!(automaticEnabled && savedLyrics && !hasSaved && searchArtist && searchTitle);
+  const automatic = useAsync(async signal => ({
+    key: searchKey, data: await lookupLyrics(searchArtist, searchTitle, searchDuration, signal),
+  }), [searchKey], shouldFind);
+  const fromSource = shouldFind && !automatic.error && automatic.data?.key === searchKey ? automatic.data.data : undefined;
+  const lyric = hasSaved && savedLyrics ? savedLyrics : {
     plain: fromSource?.plain_lyrics ?? '', synced: fromSource?.synced_lyrics ?? '', source: fromSource?.source ?? '',
   };
+  const lines = useMemo(() => parseLrc(lyric.synced), [lyric.synced]);
+  const available = !!(lyric.plain.trim() || lines.length);
+  const missing = !available && !!fromSource && !automatic.loading;
+  return {
+    res: { ...res, data }, automatic, fromSource, shouldFind, lyric, lines, available, missing, searchArtist, searchTitle,
+  };
+}
+
+type MusicTrackProps = LyricsRequest & {
+  refId: string;
+  artist: string;
+  title: string;
+  position?: number;
+  onSeek?: (time: number) => void;
+  immersive?: boolean;
+  onLyricsReady?: (ready: boolean) => void;
+};
+
+export function MusicTrack(props: MusicTrackProps) {
+  const lyrics = useTrackLyrics(props);
+  return <MusicTrackContent {...props} lyrics={lyrics} />;
+}
+
+export function MusicTrackContent({
+  refId, artist, title, duration, position = 0, onSeek, immersive = false, onLyricsReady, lyrics,
+}: MusicTrackProps & { lyrics: ReturnType<typeof useTrackLyrics> }) {
+  const { me } = useSession();
+  const { res, automatic, shouldFind, fromSource, lyric, lines, available, searchArtist, searchTitle } = lyrics;
   const [edit, setEdit] = useState(false),
     [busy, setBusy] = useState(false),
     [own, setOwn] = useState<Personal>(empty),
@@ -116,8 +141,7 @@ export function MusicTrack({
     activeLine = useRef<HTMLButtonElement>(null);
   const [following, setFollowing] = useState(true);
   const resumeScroll = useRef<number | undefined>(undefined);
-  const lines = useMemo(() => parseLrc(lyric.synced), [lyric.synced]);
-  const reading = immersive && !!(lines.length || lyric.plain) && !edit && !res.error;
+  const reading = immersive && available && !edit && !res.error;
   useEffect(() => {
     onLyricsReady?.(reading);
     return () => onLyricsReady?.(false);
@@ -167,7 +191,7 @@ export function MusicTrack({
       'Личные данные сохранены',
     );
     if (result) {
-      res.reload(true);
+      window.dispatchEvent(new CustomEvent('qqmusic:lyrics-changed', { detail: refId }));
       setEdit(false);
     }
     setBusy(false);
@@ -181,7 +205,7 @@ export function MusicTrack({
         }),
       'Общий текст опубликован',
     );
-    if (result) res.reload(true);
+    if (result) window.dispatchEvent(new CustomEvent('qqmusic:lyrics-changed', { detail: refId }));
     setBusy(false);
   };
   const confirmVersion = async () => {
@@ -278,7 +302,7 @@ export function MusicTrack({
                 ))
               ) : (
                 <p className={immersive ? 'player-lyric-line whitespace-pre-wrap' : 'whitespace-pre-wrap leading-7 text-muted'}>
-                  {lyric.plain || (shouldFind && automatic.loading ? 'Ищем текст…' :
+                  {lyric.plain || (shouldFind && !fromSource && !automatic.error ? 'Ищем текст…' :
                     fromSource?.instrumental ? 'Инструментальная запись' :
                     shouldFind && automatic.error ? 'Не удалось загрузить текст.' : 'Текст не найден.') }
                 </p>

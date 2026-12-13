@@ -108,6 +108,12 @@ async def acceptance_fixtures(request, call_next):
         if request.method == "POST" and path == "/api/downloads/retry-batch":
             body = await request.json()
             return JSONResponse({"queued": len(body["ids"]), "skipped": 0})
+    if request.method == "GET" and fixture == "missing-lyrics":
+        if request.url.path == "/api/music/track":
+            return JSONResponse({"ref": "nd:nd1", "personal": {}, "shared": {}, "version_ref": "nd:nd1",
+                                 "lyrics": {"plain": "", "synced": "", "source": ""}, "version": {"status": "unknown"}})
+        if request.url.path == "/api/music/lyrics/find":
+            return JSONResponse({"found": False})
     if request.method == "GET" and fixture == "mobile-player":
         path = request.url.path
         if path.startswith("/api/nd/cover/") and request.query_params.get("size") == "1000":
@@ -423,8 +429,32 @@ def nd(request):
     return httpx.Response(200, json={"subsonic-response": body})
 
 
+def deezer_preview_fixture(request):
+    if request.url.path != "/track/995533000":
+        return httpx.Response(503, json={"error": "External catalog disabled in fixture"})
+    return httpx.Response(200, json={
+        "id": 995533000, "title": "Гостевое превью", "artist": {"name": "Далёкие берега"},
+        "duration": 200, "preview": "https://preview.qqmusic.test/clip.mp3",
+    })
+
+
+def preview_media_fixture(request):
+    audio = (root / "silence.mp3").read_bytes()
+    headers = {"Content-Type": "audio/mpeg", "Accept-Ranges": "bytes"}
+    range_value = request.headers.get("Range", "")
+    if range_value.startswith("bytes=0-"):
+        end = range_value.removeprefix("bytes=0-")
+        last = min(int(end), len(audio) - 1) if end.isdecimal() else len(audio) - 1
+        headers["Content-Range"] = f"bytes 0-{last}/{len(audio)}"
+        audio = audio[:last + 1]
+    headers["Content-Length"] = str(len(audio))
+    return httpx.Response(206 if "Content-Range" in headers else 200, stream=httpx.ByteStream(audio), headers=headers)
+
+
 with respx.mock(assert_all_called=False, assert_all_mocked=True) as mock:
     mock.route(host="navidrome.demo").mock(side_effect=nd)
+    mock.route(host="api.deezer.com").mock(side_effect=deezer_preview_fixture)
+    mock.route(host="preview.qqmusic.test").mock(side_effect=preview_media_fixture)
     mock.route().mock(
         return_value=httpx.Response(
             503, json={"error": "External network disabled in fixture"}

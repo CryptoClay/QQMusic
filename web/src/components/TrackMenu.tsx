@@ -106,10 +106,11 @@ function TrackMenu({ track, extra, inPlayer, startInPlaylist, onClose }: {
   const communityRef=track.nd_song_id?`nd:${track.nd_song_id}`:track.ref;
   const shareRef = track.ref?.startsWith('dz:') || track.ref?.startsWith('hm:') ? track.ref : communityRef;
   const canLink = !!shareRef && /^(nd|dz|hm):[A-Za-z0-9_.-]+$/.test(shareRef);
-  const copyLink = async (url: string) => {
+  const copyLink = async (url: string, requiresAccount = false) => {
     if (await copyText(url)) {
       onClose();
       toast('Ссылка скопирована', 'success');
+      if (requiresAccount) toast('По этой ссылке трек доступен после входа');
     } else {
       setLinkToCopy(url);
     }
@@ -120,23 +121,22 @@ function TrackMenu({ track, extra, inPlayer, startInPlaylist, onClose }: {
     const duration = track.listen?.duration_s;
     if (duration) params.set('duration', String(duration));
     let url = '/#/home?' + params;
-    const localRef = track.nd_song_id ? `nd:${track.nd_song_id}` : shareRef.startsWith('nd:') ? shareRef : null;
+    const publicRef = track.nd_song_id ? `nd:${track.nd_song_id}` : /^(nd|dz):/.test(shareRef) ? shareRef : null;
     setSharing(true);
     try {
-      // Guest playback uses the existing revocable library share. Catalog links open the normal player.
-      if (localRef) {
+      if (publicRef) {
         const shared = await withRequestTimeout(5000, signal => request<{ url: string; preview_url?: string | null }>('POST', '/api/community/shares', {
-          json: { kind: 'track', id: localRef },
+          json: { kind: 'track', id: publicRef },
           signal,
         }));
         url = shared.preview_url ?? shared.url;
       }
     } catch {
-      // The exact track link is still usable if a guest snapshot cannot be made.
+      // A plain track link is still usable after the recipient signs in.
     } finally {
       setSharing(false);
     }
-    await copyLink(new URL(url, window.location.origin).href);
+    await copyLink(new URL(url, window.location.origin).href, url.startsWith('/#/home?track='));
   };
   if (linkToCopy) return (
     <Sheet open onClose={onClose} title="Ссылка на трек"

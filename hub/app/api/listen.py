@@ -113,7 +113,11 @@ async def prefetch(body: ListenPrefetchIn, user: User = Depends(current_user)):
 
 @router.get("/preview")
 async def preview(ref: str, request: Request, user: User = Depends(current_user)):
-    """Proxy the catalog preview only; does not resolve or record a full-track listen."""
+    return await preview_response(ref, request)
+
+
+async def preview_response(ref: str, request: Request):
+    """Proxy the catalog preview only; the caller checks permission to access it."""
     try:
         choice = await listen.choose_preview(ref)
         response, source = await listen.open_stream(choice, request.headers.get("range"))
@@ -121,7 +125,7 @@ async def preview(ref: str, request: Request, user: User = Depends(current_user)
     except listen.ListenError as e:
         raise _http_error(e) from e
     headers = {**media.headers, "accept-ranges": "bytes", "cache-control": "no-store",
-               "X-QQMusic-Listen-Kind": "preview", "X-HomeMusic-Listen-Kind": "preview"}
+               "Referrer-Policy": "no-referrer", "X-QQMusic-Listen-Kind": "preview", "X-HomeMusic-Listen-Kind": "preview"}
     if media.body is None:
         return Response(status_code=media.status, headers=headers)
     return StreamingResponse(media.body, status_code=media.status, headers=headers, media_type=media.media_type,

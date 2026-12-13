@@ -13,8 +13,10 @@ const SUBTITLE: Record<Mode, string> = {
   email: 'Новый аккаунт по почте',
 };
 
-export function LoginPage({ onLogin, trackTitle }: { onLogin: (me: MeOut) => void; trackTitle?: string }) {
-  const [mode, setMode] = useState<Mode>('login');
+export function LoginPage({ onLogin, trackTitle, inSheet = false, register = false }: {
+  onLogin: (me: MeOut) => void; trackTitle?: string; inSheet?: boolean; register?: boolean;
+}) {
+  const [mode, setMode] = useState<Mode>(register ? 'register' : 'login');
   const [emailSignup, setEmailSignup] = useState(false);
   const [code, setCode] = useState('');
   const [email, setEmail] = useState('');
@@ -86,7 +88,7 @@ export function LoginPage({ onLogin, trackTitle }: { onLogin: (me: MeOut) => voi
             ? await api.register({ ...body, code: code.trim() })
             : await api.emailRegister({ ...body, code: code.trim(), email: sentTo ?? email.trim() }),
       );
-      if (newAccount) navigate('/welcome', { replace: true });
+      if (newAccount && !inSheet) navigate('/welcome', { replace: true });
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -98,14 +100,14 @@ export function LoginPage({ onLogin, trackTitle }: { onLogin: (me: MeOut) => voi
   const wait = Math.max(0, Math.ceil((resendAt - now) / 1000));
 
   return (
-    <div className="qq-login pt-safe flex min-h-dvh flex-col justify-center px-6 py-10">
+    <div className={inSheet ? 'pb-3' : 'qq-login pt-safe flex min-h-dvh flex-col justify-center px-6 py-10'}>
       <div className="mx-auto w-full max-w-sm">
-        <div className="mb-8 flex flex-col items-center gap-3 text-center">
+        {!inSheet && <div className="mb-8 flex flex-col items-center gap-3 text-center">
           <img src="/icons/icon.svg" alt="" width={80} height={80} className="rounded-2xl shadow-lg" />
           <h1 className="text-3xl font-bold">QQMusic</h1>
           <p className="break-words text-sm text-muted">{mode === 'login' && trackTitle
             ? `Войдите, чтобы послушать «${trackTitle}»` : SUBTITLE[mode]}</p>
-        </div>
+        </div>}
         <form onSubmit={submit} className="space-y-4">
           {mode === 'register' && (
             <Field label="Код приглашения">
@@ -218,9 +220,14 @@ export function LoginPage({ onLogin, trackTitle }: { onLogin: (me: MeOut) => voi
               </button>
             </>
           ) : (
-            <button type="button" className="min-h-11 text-sm font-semibold text-accent" onClick={() => switchTo('login')}>
-              У меня уже есть аккаунт
-            </button>
+            <>
+              {mode === 'register' && emailSignup && <button type="button" className="min-h-11 text-sm font-semibold text-accent" onClick={() => switchTo('email')}>
+                Зарегистрироваться по почте
+              </button>}
+              <button type="button" className="min-h-11 text-sm font-semibold text-accent" onClick={() => switchTo('login')}>
+                У меня уже есть аккаунт
+              </button>
+            </>
           )}
         </div>
         <p className="mt-2 text-center text-xs text-dim">
