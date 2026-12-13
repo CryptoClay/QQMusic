@@ -700,3 +700,31 @@ test('mobile home restores the dock and opens favorites or queue in one tap', as
   await shortcuts.getByRole('link', {name:'Очередь'}).click();
   await expect(page).toHaveURL(/#\/player\?panel=queue/);
 });
+
+
+test('an expired guest link explains how to get a new link', async ({page}) => {
+  const token = 'expired_fixture_' + '0'.repeat(32);
+  await page.route('**/api/public/' + token, route => route.fulfill({
+    status: 404,
+    headers: {'X-QQMusic-Share-Error': 'share_expired'},
+    json: {detail: 'Срок действия ссылки истёк'},
+  }));
+  await page.goto('/#/s/' + token);
+  await expect(page.getByText('Срок действия ссылки истёк', {exact:true})).toBeVisible();
+  await expect(page.getByText('Попросите отправителя поделиться новой ссылкой.')).toBeVisible();
+  await expect(page.getByRole('region', {name:'Прослушивание'})).toHaveCount(0);
+});
+
+test('the full player shows one retry after a confirmed missing full recording', async ({page}) => {
+  await login(page);
+  await page.goto('/#/home?track=dz%3A98765&title=%D0%A2%D0%B5%D1%81%D1%82');
+  await expect(page.getByRole('region', {name:'Прослушивание'})).toBeVisible();
+  await page.goto('/#/player');
+  const error = page.getByRole('alert').getByText('Полная версия недоступна');
+  const start = page.getByRole('button', {name:'Слушать', exact:true});
+  await expect(error.or(start).first()).toBeVisible();
+  if (await start.isVisible()) await start.click();
+  await expect(error).toBeVisible();
+  await expect(page.getByRole('button', {name:'Повторить', exact:true})).toHaveCount(1);
+  await expect(page.getByRole('button', {name:'Перезапустить загрузку'})).toHaveCount(0);
+});

@@ -11,7 +11,7 @@ import { usePreparation } from '../components/Preparation';
 import { Button, Cover, Empty, IconButton, cx } from '../components/ui';
 import { useDesktop } from '../lib/desktop';
 import { setPlaybackDislike, useDisliked, type DislikeTarget } from '../lib/dislikes';
-import { cycleShuffle, downloadRef, hasNext, next, playListening, previousTrack, restartLoadingTrack, seek, stopListening, useListen } from '../lib/listen';
+import { cycleShuffle, downloadRef, hasNext, next, playListening, previousTrack, seek, stopListening, useListen } from '../lib/listen';
 import { playbackDiagnosticText } from '../lib/playbackDiagnostics';
 import { copyText } from '../lib/share';
 import { toast } from '../lib/ui';
@@ -32,15 +32,8 @@ export function PlayerPage() {
   const canSkip = useListen((s) => hasNext(s) || (s.repeat === 'all' && s.queue.length > 1 && !s.context.startsWith('wave:')));
   const downloaded = useListen((s) => (s.track ? s.downloads.get(s.track.ref) : undefined));
   const waiting = phase === 'resolving' || phase === 'loading';
-  const preparing = usePreparation(track?.ref, waiting);
-  const [slowTrack, setSlowTrack] = useState<typeof track>(null);
-  useEffect(() => {
-    setSlowTrack(null);
-    if (!waiting || !track) return;
-    const timer = window.setTimeout(() => setSlowTrack(track), 5000);
-    return () => window.clearTimeout(timer);
-  }, [track, waiting]);
-  const slowStart = waiting && !!track && slowTrack === track;
+  const recovering = useListen(s => !!s.recovering);
+  const preparing = usePreparation(track?.public_stream ? undefined : track?.ref, waiting && !recovering);
   const route = useRoute();
   const requestedPanel = route.query.get('panel');
   const [viewOverride, setViewOverride] = useState<{ request: string | null; view: PlayerView }>();
@@ -101,7 +94,8 @@ export function PlayerPage() {
   const status =
     phase === 'error'
       ? error
-      : (preparing ?? (phase === 'resolving' ? 'Ищу файл…' : phase === 'loading' ? 'Загрузка…' : source));
+      : (waiting && recovering ? 'Пробуем восстановить воспроизведение…' :
+        preparing ?? (phase === 'resolving' ? 'Ищу файл…' : phase === 'loading' ? 'Загрузка…' : source));
   const quality = info?.bitrate_kbps && phase === 'playing' ? `${info.bitrate_kbps} кбит/с` : null;
   const sourceLabel = [source, quality].filter(Boolean).join(' · ');
   const artist = track.artists?.find((a) => a.ref);
@@ -237,18 +231,16 @@ export function PlayerPage() {
           <div className="player-fold" inert={controlsHidden}>
             <div className="player-fold-content">
               <div className="mt-2"><SeekBar /></div>
-              <div className="player-transport"><Transport large showRepeat={false} edgeActions={desktop ? undefined : {
+              {phase !== 'error' && <div className="player-transport"><Transport large showRepeat={false} edgeActions={desktop ? undefined : {
                   first: <DislikeTrackButton track={{ ref: track.ref, nd_song_id: ndSongId, title: track.title, artist: track.artist }} />,
                   last: like,
-                }} /></div>
+                }} /></div>}
               {(waiting || phase === 'error') && status && (
                 <p className={cx('mt-2 text-center text-xs', phase === 'error' ? 'text-danger' : 'text-muted')}
                   role={phase === 'error' ? 'alert' : 'status'}>{status}</p>
               )}
-              {(phase === 'error' || slowStart) && <div className="mt-3 flex flex-wrap justify-center gap-2">
-                <Button small icon="refresh" onClick={slowStart ? restartLoadingTrack : playListening}>
-                  {slowStart ? 'Перезапустить загрузку' : 'Повторить'}
-                </Button>
+              {phase === 'error' && <div className="mt-3 flex flex-wrap justify-center gap-2">
+                <Button small icon="refresh" onClick={playListening}>Повторить</Button>
                 {canSkip && <Button small onClick={next}>Следующий</Button>}
               </div>}
               {track.rec && (

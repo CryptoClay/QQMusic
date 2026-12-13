@@ -76,6 +76,10 @@ songs = []
 @app.middleware("http")
 async def acceptance_fixtures(request, call_next):
     fixture = request.headers.get("x-qqmusic-fixture")
+    if (request.method == "GET" and request.url.path in {"/api/listen", "/api/listen/stream"}
+            and request.query_params.get("ref") == "dz:98765"):
+        return JSONResponse({"detail": "Полная версия недоступна"}, status_code=503,
+                            headers={"X-QQMusic-Listen-Error": "full_unavailable", "Cache-Control": "no-store"})
     # Acceptance scenarios generally share a listener account. Do not restore
     # another scenario's queue when testing an unrelated browser workflow.
     if (fixture != "device-handoff" and request.method == "GET" and request.url.path == "/api/community/resume"

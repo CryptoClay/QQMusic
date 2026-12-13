@@ -119,16 +119,24 @@ async def optional_user(request: Request, response: Response,
         return None
 
 
+def share_error(status: int, code: str, message: str) -> HTTPException:
+    return HTTPException(status, message, headers={"X-QQMusic-Share-Error": code, "Cache-Control": "private, no-store"})
+
+
 async def available_link(s, token, user):
     if not re.fullmatch(r"[A-Za-z0-9_-]{32,100}", token):
-        raise HTTPException(404, "Ссылка недоступна")
+        raise share_error(404, "share_missing", "Ссылка не найдена")
     row = await s.scalar(select(ShareLink).where(ShareLink.token_hash == hash_token(token)))
-    if not row or row.revoked or row.expires_at <= utcnow():
-        raise HTTPException(404, "Ссылка отозвана или срок действия истёк")
+    if not row:
+        raise share_error(404, "share_missing", "Ссылка не найдена")
+    if row.revoked:
+        raise share_error(404, "share_revoked", "Ссылка отозвана")
+    if row.expires_at <= utcnow():
+        raise share_error(404, "share_expired", "Срок действия ссылки истёк")
     if row.access == "members":
         collection = await s.get(CommunityPlaylist, row.collection_id) if row.collection_id else None
         if not user or not collection or collection.archived or not role_of(collection, user):
-            raise HTTPException(403, "Ссылка доступна только участникам плейлиста. Войдите в свой аккаунт")
+            raise share_error(403, "share_members", "Ссылка доступна только участникам плейлиста")
     return row
 
 

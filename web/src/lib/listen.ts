@@ -69,6 +69,7 @@ export interface ListenState {
   /** where the list was started from (`routeContext()`, `wave:<id>`) */
   context: string;
   phase: ListenPhase;
+  recovering?: boolean;
   info: ListenOut | null;
   error: string | null;
   position: number;
@@ -406,7 +407,7 @@ function el(): HTMLAudioElement {
       fadeTimer = window.setTimeout(finishFade, seconds * 1000 + 50);
     }
     if (state.track && usesNativeAudio()) publishNowPlaying(state.track);
-    set({ phase: 'playing', error: null });
+    set({ phase: 'playing', error: null, recovering: false });
     refreshInfo();
     reportStart();
     if (played?.started && played.anchor === null) played.anchor = performance.now();
@@ -447,7 +448,9 @@ function el(): HTMLAudioElement {
     if (!a.getAttribute('src') || state.phase === 'paused' || state.phase === 'error') return;
     const code = a.error?.code ?? 2;
     if (code === 1) return;
-    if (code === 4) void diagnoseStream(a);
+    const unresolvedNetworkError = code === 2 && !waveHasPlayed && state.phase !== 'playing' &&
+      !!state.track && !state.track.public_stream && !state.track.nd_song_id && !state.track.ref.startsWith('nd:');
+    if (code === 4 || unresolvedNetworkError) void diagnoseStream(a, code);
     else recoverStream(a, code);
   });
   // the app's player started: one player on screen, so this one closes (the app shows its own again)
@@ -478,7 +481,7 @@ function play(a: HTMLAudioElement) {
     if (audio !== a || a.src !== source) return;
     if ((e as Error)?.name === 'NotAllowedError') {
       recordBackgroundAudio(a, 'play-not-allowed');
-      cancelRecovery(); finishFade(); set({ phase: 'paused' });
+      cancelRecovery(); finishFade(); set({ phase: 'paused', recovering: false });
     }
   });
 }
@@ -549,7 +552,7 @@ function stopFailedStream(a: HTMLAudioElement, message: string) {
   resolving = null;
   reportEnd(false, true);
   finishFade();
-  set({ phase: 'error', error: message });
+  set({ phase: 'error', error: message, recovering: false });
   a.pause();
   a.removeAttribute('src');
   a.load();
@@ -568,21 +571,21 @@ function reopenStream(a: HTMLAudioElement) {
   a.src = state.track.public_stream ? state.track.public_stream + '?retry=' + Date.now() :
     listenStreamUrl(state.track.ref, lightStream) + '&retry=' + Date.now();
   lastAudioProgress = Date.now();
-  set({ phase: 'loading', error: null });
+  set({ phase: 'loading', error: null, recovering: true });
   armWaveStart(a);
   play(a);
 }
 // Media elements report both HTTP failures and unsupported audio as error 4.
 // Check the same stream with a one-byte range before deciding whether to retry.
-async function diagnoseStream(a: HTMLAudioElement) {
+async function diagnoseStream(a: HTMLAudioElement, mediaCode = 4) {
   if (streamDiagnosis || recoveryTimer !== undefined) return;
   if (!navigator.onLine) { recoverStream(a, 2); return; }
   const ctl = new AbortController();
   streamDiagnosis = ctl;
   const timeout = window.setTimeout(() => ctl.abort(), 12000);
-  set({ phase: 'loading', error: null });
+  set({ phase: 'loading', error: null, recovering: true });
   lastAudioProgress = Date.now();
-  let code = 4;
+  let code = mediaCode;
   let status: number | undefined;
   let detail: string | undefined;
   try {
@@ -591,8 +594,11 @@ async function diagnoseStream(a: HTMLAudioElement) {
       cache: 'no-store', credentials: 'same-origin', signal: ctl.signal,
     });
     status = response.status;
-    const unavailable = response.headers.get('X-QQMusic-Listen-Error') === 'full_unavailable';
-    if (!unavailable && (response.status === 408 || response.status === 429 || response.status >= 500)) code = 2;
+    const reason = response.headers.get('X-QQMusic-Listen-Error') ?? response.headers.get('X-QQMusic-Share-Error');
+    playbackDiagnostic('Ответ сервера', undefined, undefined, { status, code: reason });
+    const unavailable = reason === 'full_unavailable';
+    if (unavailable || response.status === 404 || response.status === 410) code = 4;
+    else if (response.status === 408 || response.status === 429 || response.status >= 500) code = 2;
     if (!response.ok) {
       const body = await response.json().catch(() => null);
       detail = typeof body?.detail === 'string' ? body.detail : `Сервер не отдал аудио (HTTP ${response.status}).`;
@@ -600,6 +606,7 @@ async function diagnoseStream(a: HTMLAudioElement) {
     // Cancel even when the upstream answers 200 and ignores Range.
     else void response.body?.cancel().catch(() => {});
   } catch {
+    if (streamDiagnosis === ctl) playbackDiagnostic('Запрос не завершён');
     code = 2;
   } finally {
     window.clearTimeout(timeout);
@@ -620,13 +627,14 @@ function recoverStream(a: HTMLAudioElement, code = 2, detail?: string) {
   if (!navigator.onLine) {
     cancelRecovery();
     resumeOnConnection = true;
-    set({ phase: 'error', error: playbackError(code, false) });
+    playbackDiagnostic('Нет сети');
+    set({ phase: 'error', error: playbackError(code, false), recovering: false });
     return;
   }
   const delay = code === 2 ? recoveryDelay(recoveryAttempts) : null;
   if (delay !== null) {
     recoveryAttempts++;
-    set({ phase: 'loading', error: null });
+    set({ phase: 'loading', error: null, recovering: true });
     recoveryTimer = window.setTimeout(() => { recoveryTimer = undefined; reopenStream(a); }, delay);
   } else {
     if (skipUnavailableWaveTrack()) return;
@@ -693,7 +701,7 @@ function start(queue: readonly ListenTrack[], index: number, position = 0, autop
   resolving = ctl;
   pendingSeek = position;
   beginPlaybackDiagnostic(track.nd_song_id || track.ref.startsWith('nd:') ? 'library' : 'unknown');
-  set({ track, queue, index, context: listContext, phase: autoplay ? 'resolving' : 'paused', info: null, error: null, position, duration: track.duration_s ?? 0 });
+  set({ track, queue, index, context: listContext, phase: autoplay ? 'resolving' : 'paused', recovering: false, info: null, error: null, position, duration: track.duration_s ?? 0 });
   if (defer) {
     a.pause();
     a.removeAttribute('src');
@@ -722,6 +730,7 @@ function start(queue: readonly ListenTrack[], index: number, position = 0, autop
     },
     (e: unknown) => {
       if (isAbort(e) || resolving !== ctl) return;
+      if (e instanceof ApiError) playbackDiagnostic('Ответ сервера', undefined, undefined, { status: e.status, code: e.code });
       // The audio may already be playing: metadata and media are independent requests.
       if (state.phase === 'playing') return;
       if (e instanceof ApiError && e.code === 'full_unavailable' && state.phase !== 'paused') {
@@ -738,7 +747,7 @@ function start(queue: readonly ListenTrack[], index: number, position = 0, autop
       cancelRecovery();
       if (!navigator.onLine) { if (state.phase !== 'paused') recoverStream(a); a.pause(); return; }
       playbackDiagnostic('Ошибка');
-      set({ phase: 'error', error: errorMessage(e) });
+      set({ phase: 'error', error: errorMessage(e), recovering: false });
       finishFade();
       a.pause();
     },
@@ -1278,7 +1287,7 @@ export function pause() {
   if (!audio || !state.track || state.phase === 'error' || state.phase === 'ended') return;
   recordBackgroundAudio(audio, 'pause-command');
   audio.pause();
-  set({ phase: 'paused' });
+  set({ phase: 'paused', recovering: false });
 }
 
 export function setVolume(volume: number) {

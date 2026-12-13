@@ -109,7 +109,7 @@ async function errorFromResponse(res: Response): Promise<ApiError> {
   } catch {
     /* not JSON */
   }
-  return new ApiError(res.status, detailToMessage(detail, res.status), res.headers.get('X-QQMusic-Listen-Error') ?? undefined);
+  return new ApiError(res.status, detailToMessage(detail, res.status), res.headers.get('X-QQMusic-Listen-Error') ?? res.headers.get('X-QQMusic-Share-Error') ?? undefined);
 }
 
 type Query = Record<string, string | number | boolean | null | undefined>;

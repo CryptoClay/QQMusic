@@ -21,6 +21,7 @@ export function MiniPlayer({ guest = false }: { guest?: boolean }) {
   const phase = useListen((s) => s.phase);
   const info = useListen((s) => s.info);
   const error = useListen((s) => s.error);
+  const recovering = useListen(s => !!s.recovering);
   const position = useListen((s) => s.position);
   const duration = useListen((s) => s.duration);
   const onWave = useListen((s) => s.context.startsWith('wave:'));
@@ -31,7 +32,7 @@ export function MiniPlayer({ guest = false }: { guest?: boolean }) {
   const suppressClick = useRef(false);
   const desktop = useDesktop();
   const shown = !!track;
-  const preparing = usePreparation(track?.public_stream ? undefined : track?.ref, phase === 'resolving' || phase === 'loading');
+  const preparing = usePreparation(track?.public_stream ? undefined : track?.ref, !recovering && (phase === 'resolving' || phase === 'loading'));
   useEffect(() => {
     if (!shown) setPanel(null);
   }, [shown]);
@@ -59,7 +60,8 @@ export function MiniPlayer({ guest = false }: { guest?: boolean }) {
   const status =
     phase === 'error'
       ? error
-      : (preparing ?? (phase === 'resolving' ? 'Ищу файл…' : phase === 'loading' ? 'Загрузка…' : null));
+      : (recovering && (phase === 'resolving' || phase === 'loading') ? 'Пробуем восстановить воспроизведение…' :
+        preparing ?? (phase === 'resolving' ? 'Ищу файл…' : phase === 'loading' ? 'Загрузка…' : null));
   const title = (
     <>
       <Cover

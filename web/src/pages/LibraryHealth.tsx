@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { request, withQuery } from '../api/client';
 import { Button, Empty, ErrorState, Loading, Notice, PageHeader } from '../components/ui';
 import { fmtDuration } from '../lib/format';
+import { useHubEvent } from '../lib/events';
 import { useAsync } from '../lib/hooks';
 import { useLibraryReview } from '../lib/libraryCare';
 import { Link } from '../lib/router';
@@ -33,19 +34,25 @@ interface Health {
     }[];
   }[];
   album_groups: { id: number; title: string; artist: string; year: number | null }[][];
-  issues: { id: number; album_id: number | null; title: string; artist: string; missing: boolean; unlinked: boolean }[];
+  issues: { id: number; album_id: number | null; title: string; artist: string; missing: boolean; unlinked: boolean; can_restore?: boolean }[];
 }
 
 export function LibraryHealthPage() {
   const { me } = useSession();
   const [page, setPage] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [selected, setSelected] = useState<number[]>([]);
+  const [restoring, setRestoring] = useState(false);
+  const [queued, setQueued] = useState<number[]>([]);
+  const [skipped, setSkipped] = useState<Record<number, string>>({});
   const res = useAsync(
     (signal) => request<Health>('GET', withQuery('/api/library/health', { offset: page * 50, limit: 50 }), { signal }),
     [page],
     me.is_admin,
   );
   const { review, sheet } = useLibraryReview();
+  useHubEvent('library', () => { if (me.is_admin) res.reload(true); });
+  useHubEvent('download', () => { if (queued.length) res.reload(true); });
   if (!me.is_admin)
     return (
       <div>
@@ -58,6 +65,19 @@ export function LibraryHealthPage() {
     const result = await attempt(() => review({ action: 'merge', id, ids }), 'Альбомы объединены');
     setBusy(false);
     if (result) res.reload();
+  };
+  const restore = async () => {
+    setRestoring(true);
+    const result = await attempt(() => request<{ queued: number; skipped: { id: number; reason: string }[] }>(
+      'POST', '/api/library/restore-missing', { json: { track_ids: selected } },
+    ));
+    setRestoring(false);
+    if (!result) return;
+    const rejected = new Set(result.skipped.map(item => item.id));
+    setQueued(previous => [...previous, ...selected.filter(id => !rejected.has(id))]);
+    setSkipped(Object.fromEntries(result.skipped.map(item => [item.id, item.reason])));
+    setSelected([]);
+    res.reload(true);
   };
   return (
     <div className="pb-10">
@@ -191,6 +211,12 @@ export function LibraryHealthPage() {
                     <p className="text-sm text-muted">
                       Не найдено файлов: {res.data.missing}. Ожидают связи с Navidrome: {res.data.unlinked}.
                     </p>
+                    <div className="flex flex-wrap gap-3">
+                      <Button disabled={!selected.length} busy={restoring} onClick={() => void restore()}>
+                        Восстановить выбранные{selected.length ? ' (' + selected.length + ')' : ''}
+                      </Button>
+                      {!!queued.length && <Link to="/downloads" className="self-center text-sm text-accent">Открыть загрузки</Link>}
+                    </div>
                     {res.data.issues.map((t) => (
                       <div key={t.id} className="rounded-xl border border-line p-3 text-sm">
                         <p className="break-words">
@@ -201,6 +227,16 @@ export function LibraryHealthPage() {
                             ? 'Файл отсутствует: проверьте диск и MUSIC_ROOT'
                             : 'Ожидает сканирования Navidrome'}
                         </p>
+                        {t.missing && t.can_restore && <label className="mt-2 flex min-h-9 items-center gap-2">
+                          <input type="checkbox" checked={selected.includes(t.id)} disabled={restoring}
+                            onChange={event => {
+                              const checked = event.target.checked;
+                              setSelected(list => checked ? [...list, t.id] : list.filter(id => id !== t.id));
+                            }} />
+                          {queued.includes(t.id) ? 'Проверить или поставить в очередь ещё раз' : 'Выбрать для восстановления'}
+                        </label>}
+                        {t.missing && !t.can_restore && <p className="mt-2 text-muted">Для восстановления из каталога нужны альбом, длительность и привязка.</p>}
+                        {skipped[t.id] && <p className="mt-1 text-warn">{skipped[t.id]}</p>}
                         {t.album_id && (
                           <Link className="inline-block py-2 text-accent" to={`/library/album/${t.album_id}`}>
                             Открыть альбом →

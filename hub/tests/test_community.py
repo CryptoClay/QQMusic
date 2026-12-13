@@ -567,3 +567,43 @@ async def test_upload_moderation_holds_files_until_approval(care):
     assert published.status_code == 200 and published.json()["imported"] == 1, published.text
     assert (await admin.post(path, json={"decision": "publish"})).status_code == 409
     assert (await user.get("/api/uploads/submissions")).json()[0]["status"] == "published"
+
+
+async def test_admin_restores_a_missing_catalog_file_without_replacing_identity(care):
+    from app.db import session_scope
+    from app.library.importer import ImportSpec, restore_catalog_file
+    from app.library.tagger import read_tags
+    from app.models import Track
+
+    admin, user = care["admin"], care["user"]
+    path = "/api/library/restore-missing"
+    original = care["paths"][0]
+    audio = original.read_bytes()
+    async with session_scope() as s:
+        target = await s.get(Track, 1)
+        target.deezer_track_id = "12345"
+        identity = {"id": target.id, "uid": target.uid, "path": target.path}
+    shared = await user.post("/api/community/shares", json={"kind": "track", "id": "nd:nd1"})
+    assert shared.status_code == 200
+    token = shared.json()["url"].split("/s/")[1]
+    original.unlink()
+    assert (await user.post(path, json={"track_ids": [1]})).status_code == 403
+    response = await admin.post(path, json={"track_ids": [1, 1, 2]})
+    assert response.status_code == 200, response.text
+    assert response.json()["queued"] == 1
+    assert response.json()["skipped"][0]["id"] == 2
+    assert (await admin.post(path, json={"track_ids": [1]})).json()["queued"] == 0
+
+    stage = care["music"] / "staging" / "restored.wav"
+    stage.parent.mkdir(parents=True, exist_ok=True)
+    stage.write_bytes(audio)
+    spec = ImportSpec(artist="Band", title="Song", deezer_track_id="12345", source="hitmoz")
+    async with session_scope() as s:
+        restored = await restore_catalog_file(s, stage, spec, identity)
+        assert (restored.id, restored.uid, restored.path, restored.nd_song_id) == (
+            1, identity["uid"], identity["path"], "nd1",
+        )
+    assert read_tags(original)["qqmusic_track_id"] == identity["uid"]
+    info = await user.get("/api/public/" + token)
+    assert info.json()["tracks"][0]["available"]
+    assert (await user.get(info.json()["tracks"][0]["stream_url"], headers={"Range":"bytes=0-31"})).status_code == 206

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { ApiError, request } from '../api/client';
-import { Button, ErrorState, Loading } from '../components/ui';
+import { Button, Empty, ErrorState, Loading } from '../components/ui';
 import { useAsync } from '../lib/hooks';
 import { getListenState, startSharedListening, type ListenTrack } from '../lib/listen';
 
@@ -27,14 +27,14 @@ export function linkedTrack(query: URLSearchParams): ListenTrack | null {
 }
 
 export function SharedPlayback({ token, onSignIn }: { token: string; onSignIn?: () => void }) {
-  const denied = useRef(false);
+  const failure = useRef<string | undefined>(undefined);
   const started = useRef(false);
   const res = useAsync(async signal => {
-    denied.current = false;
+    failure.current = undefined;
     try {
       return await request<{ tracks: SharedTrack[] }>('GET', '/api/public/' + token, { signal });
     } catch (error) {
-      if (!signal.aborted) denied.current = error instanceof ApiError && error.status === 403;
+      if (!signal.aborted && error instanceof ApiError) failure.current = error.code ?? (error.status === 403 ? 'share_members' : undefined);
       throw error;
     }
   }, [token]);
@@ -54,10 +54,18 @@ export function SharedPlayback({ token, onSignIn }: { token: string; onSignIn?: 
   }, [res.data, token]);
 
   if (res.loading) return <Loading />;
-  if (res.error) return <div className="space-y-2 px-4">
-    <ErrorState text={res.error} onRetry={() => res.reload()} />
-    {denied.current && onSignIn && <Button onClick={onSignIn}>Войти в аккаунт</Button>}
-  </div>;
+  if (res.error) {
+    const ended = { share_expired: 'Срок действия ссылки истёк', share_revoked: 'Ссылка отозвана',
+      share_missing: 'Ссылка не найдена' };
+    const reason = failure.current;
+    if (reason && Object.prototype.hasOwnProperty.call(ended, reason)) return <Empty icon="link"
+      title={ended[reason as keyof typeof ended]} text="Попросите отправителя поделиться новой ссылкой." />;
+    if (reason === 'share_members') return <Empty icon="lock" title="Ссылка для участников плейлиста"
+      text={onSignIn ? 'Войдите в аккаунт, которому открыт доступ.' : 'Текущему аккаунту не открыт доступ к плейлисту.'}>
+      {onSignIn && <Button onClick={onSignIn}>Войти в аккаунт</Button>}
+    </Empty>;
+    return <ErrorState text={res.error} onRetry={() => res.reload()} />;
+  }
   if (res.data && !res.data.tracks.some(track => track.available)) {
     return <p role="status" className="px-4 py-4 text-sm text-muted">Файлы по этой ссылке недоступны</p>;
   }

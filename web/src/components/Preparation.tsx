@@ -9,7 +9,7 @@ export function usePreparation(ref: string | undefined, waiting: boolean): strin
   useInterval(() => result.reload(true), ref && waiting ? 1500 : null);
   if (!waiting || !result.data || result.data.ref !== ref) return null;
   const {stage, progress} = result.data;
-  if (stage === 'error') return 'Источник не ответил';
+  if (stage === 'error') return 'Проверяем доступные источники…';
   if (stage === 'ready') return 'Аудио готово · буферизация…';
   if (stage === 'preparing') return `Подготавливаем аудио${progress != null ? ` · ${Math.round(progress * 100)}%` : '…'}`;
   return 'Проверяем источник…';

@@ -292,7 +292,7 @@ async def handle_download_item(job: Job) -> None:
         await update_item(item_id, query_json=qj)
 
     # 2. already in the library?
-    if not force:
+    if not force and not meta.get("restore"):
         async with session_scope() as s:
             existing = await find_existing(
                 s, artist=q.artist, title=q.title, duration_s=q.duration_s, isrc=q.isrc,
@@ -385,7 +385,7 @@ async def handle_download_item(job: Job) -> None:
                     if ok:
                         return
                     last_reason = merge_candidate_failure(last_reason, reason)
-                if held:
+                if held and not meta.get("restore"):
                     ok, reason = await try_candidates(item_id, user_id, q, meta, held, stage, force,
                                                       warning=MAYBE_CENSORED)
                     if ok:
@@ -412,7 +412,8 @@ async def handle_download_item(job: Job) -> None:
         await update_item(item_id, status="needs_review",
                           error="Нет записи в каталоге — " + ("подтвердите файл" if sure else "выберите файл"))
     else:
-        await update_item(item_id, status="needs_review", error=f"Ни один кандидат не подошёл ({last_reason})")
+        detail = last_reason or "Не найдено подтверждённой версии в исходном формате"
+        await update_item(item_id, status="needs_review", error=f"Ни один кандидат не подошёл ({detail})")
 
 
 async def search_provider(p, q: TrackQuery, item_id: int, *, limit: int = 15,
@@ -526,6 +527,10 @@ async def try_candidates(item_id: int, user_id: int, q: TrackQuery, meta: dict[s
             from app.source_status import record
             record(cand.provider, 'audio', False, str(e))
             continue
+        if (target := meta.get("restore")) and path.suffix.lower() != Path(target["path"]).suffix.lower():
+            last_reason = merge_candidate_failure(last_reason, "Формат файла отличается от исходного")
+            path.unlink(missing_ok=True)
+            continue
         tolerance = candidate_duration_tolerance(q, cand, pcfg.matching)
         check = await probe.postcheck(path, q.duration_s or cand.duration_s, tolerance, pcfg.postcheck.silence_warn_s)
         if not check.ok:
@@ -575,11 +580,22 @@ async def import_downloaded(item_id: int, user_id: int, q: TrackQuery, meta: dic
         added_by=user_id,
         force=force,
     )
-    await update_item(item_id, status="importing")
+    recovery = meta.get("restore")
+    if not recovery:
+        await update_item(item_id, status="importing")
     async with session_scope() as s:
-        track = await import_file(s, path, spec)
-        track_id = track.id
-    await update_item(item_id, track_id=track_id, warnings=spec.warnings, error=None)
+        if recovery:
+            from app.library.importer import restore_catalog_file
+
+            track = await restore_catalog_file(s, path, spec, recovery)
+        else:
+            track = await import_file(s, path, spec)
+        track_id, song_id = track.id, track.nd_song_id
+    await update_item(item_id, status="importing", track_id=track_id, warnings=spec.warnings, error=None)
+    if recovery and song_id:
+        from app.listen import invalidate_choices
+
+        await invalidate_choices({f"nd:{song_id}"})
     bus.publish(user_id, "library", {"kind": "imported", "track_id": track_id})
     if meta.get("track_ref"):
         from app.listen import forget

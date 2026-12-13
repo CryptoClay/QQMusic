@@ -26,11 +26,13 @@ from app.auth import admin_user
 from app.config import get_settings
 from app.db import get_session
 from app.events import bus
-from app.jobs.downloads import enqueue_scan
+from app.jobs.downloads import create_items, enqueue_scan
 from app.jobs.queue import notify
 from app.library import editor, tagger
 from app.library.importer import album_reldir, begin_library_write, library_abs, library_lock
-from app.models import Album, Track, User
+from app.models import Album, DownloadBatch, DownloadItem, Track, User
+from app.budgets import ACTIVE
+from app.providers.base import TrackQuery
 from app.security import decrypt, encrypt
 
 router = APIRouter(prefix="/api/library", tags=["library"])
@@ -91,7 +93,11 @@ async def health(offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=2
             size += state.get("size", 0)
             if not state["present"] or not t.nd_song_id:
                 issues.append({"id": t.id, "album_id": t.album_id, "title": t.title, "artist": t.artist,
-                               "missing": not state["present"], "unlinked": not t.nd_song_id})
+                               "missing": not state["present"], "unlinked": not t.nd_song_id,
+                               "can_restore": not state["present"] and bool(t.album_id and t.deezer_track_id
+                                                                          and t.deezer_track_id.isascii()
+                                                                          and t.deezer_track_id.isdecimal()
+                                                                          and t.duration_s)})
             if key(t.artist) and key(t.title):
                 groups[(key(t.artist), key(t.title), t.explicit)].append(t)
         duplicates = []
@@ -124,6 +130,58 @@ async def health(offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=2
                 "album_groups": repeated_albums[offset:offset + limit], "album_group_count": len(repeated_albums),
                 "issues": issues[offset:offset + limit], "issue_count": len(issues), "offset": offset, "limit": limit}
     return await asyncio.to_thread(inspect)
+
+
+class RestoreIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    track_ids: list[int] = Field(min_length=1, max_length=50)
+
+
+@router.post("/restore-missing")
+async def restore_missing(body: RestoreIn, user: User = Depends(admin_user),
+                          s: AsyncSession = Depends(get_session, scope="function")):
+    await begin_library_write(s)
+    ids = list(dict.fromkeys(body.track_ids))
+    tracks = {track.id: track for track in await s.scalars(select(Track).where(Track.id.in_(ids)))}
+    active = set(await s.scalars(select(DownloadItem.query_json["meta"]["restore"]["id"].as_integer()).where(
+        DownloadItem.status.in_(ACTIVE),
+        DownloadItem.query_json["meta"]["restore"]["id"].as_integer().in_(ids),
+    )))
+    entries = []
+    skipped = []
+    for track_id in ids:
+        t = tracks.get(track_id)
+        if track_id in active:
+            reason = "Уже восстанавливается"
+        elif not t or not t.album_id or not t.deezer_track_id or not t.duration_s:
+            reason = "Нужны альбом, длительность и привязка к каталогу"
+        elif not t.deezer_track_id.isascii() or not t.deezer_track_id.isdecimal():
+            reason = "Некорректная привязка к каталогу"
+        else:
+            try:
+                path = safe_path(t.path)
+            except HTTPException:
+                reason = "Некорректный путь в библиотеке"
+            else:
+                if path.exists() or library_abs(t.path).is_symlink():
+                    reason = "Путь уже занят"
+                else:
+                    ref = f"dz:{t.deezer_track_id}"
+                    query = TrackQuery(artist=t.artist, title=t.title, album=t.album,
+                                       duration_s=t.duration_s, isrc=t.isrc, explicit=t.explicit)
+                    entries.append((query, {"track_ref": ref, "deezer_track_id": t.deezer_track_id,
+                                             "restore": {"id": t.id, "uid": t.uid, "path": t.path}}, None))
+                    continue
+        skipped.append({"id": track_id, "reason": reason})
+    if not entries:
+        return {"queued": 0, "skipped": skipped}
+    batch = DownloadBatch(user_id=user.id, origin="restore", title="Восстановление файлов")
+    s.add(batch)
+    await s.flush()
+    queued = await create_items(s, batch, entries)
+    await s.commit()
+    notify()
+    return {"queued": queued, "skipped": skipped}
 
 
 @router.get('/metadata')

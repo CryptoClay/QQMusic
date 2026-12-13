@@ -171,6 +171,45 @@ async def begin_library_write(s: AsyncSession) -> None:
     await s.execute(update(Album).where(Album.id == -1).values(id=Album.id))
 
 
+async def restore_catalog_file(s: AsyncSession, src: Path, spec: ImportSpec, target: dict) -> Track:
+    # Preserve the library row and paths when restoring audio.
+    await begin_library_write(s)
+    async with library_lock:
+        track = await s.get(Track, target["id"])
+        if (track is None or track.uid != target["uid"] or track.path != target["path"]
+                or track.deezer_track_id != spec.deezer_track_id):
+            raise ValueError("Запись изменилась после постановки на восстановление")
+        dest = library_abs(track.path)
+        root = get_settings().library_dir.resolve()
+        if dest.is_symlink() or not dest.resolve().is_relative_to(root) or dest.resolve() == root:
+            raise ValueError("Небезопасный путь восстановления")
+        if dest.is_file():
+            tags = await asyncio.to_thread(tagger.read_tags, dest)
+            if (tags.get("qqmusic_track_id") or tags.get("homemusic_track_id")) != track.uid:
+                raise ValueError("Исходный путь занят другим файлом")
+            track.size_bytes = (await asyncio.to_thread(dest.stat)).st_size
+            return track
+        if dest.exists() or dest.suffix.lower() != src.suffix.lower():
+            raise ValueError("Путь занят или формат файла отличается от исходного")
+        album = await s.get(Album, track.album_id) if track.album_id else None
+        if album is None:
+            raise ValueError("Альбом исходного трека отсутствует")
+        await asyncio.to_thread(tagger.write_tags, src, tagdata_for(track, album, cover=spec.cover, artists=spec.artists))
+        size = (await asyncio.to_thread(src.stat)).st_size
+        from app.budgets import storage_budget
+
+        if track.added_by == spec.added_by:
+            track.size_bytes = 0
+        await storage_budget(s, spec.added_by, size)
+        await asyncio.to_thread(_move, src, dest)
+        track.size_bytes = size
+        track.bitrate_kbps, track.codec = spec.bitrate_kbps, spec.codec
+        track.source, track.source_url = spec.source, spec.source_url
+        track.source_upload_date = spec.source_upload_date
+        track.warnings = spec.warnings
+        return track
+
+
 async def import_file(s: AsyncSession, src: Path, spec: ImportSpec) -> Track:
     """Tag `src` (a file in staging/), move it into the library and create the Track row (caller commits)."""
     await begin_library_write(s)

@@ -1,6 +1,6 @@
 type Source = 'library' | 'external' | 'unknown';
-type Stage = 'Источник выбран' | 'Метаданные аудио' | 'Первый звук' | 'Повтор загрузки' | 'Ошибка';
-type Trace = { started: number; source: Source; provider?: string; stages: { stage: Stage; ms: number }[] };
+type Stage = 'Источник выбран' | 'Метаданные аудио' | 'Первый звук' | 'Повтор загрузки' | 'Ответ сервера' | 'Запрос не завершён' | 'Нет сети' | 'Ошибка';
+type Trace = { started: number; source: Source; provider?: string; stages: { stage: Stage; ms: number; response?: string }[] };
 
 let active: Trace | undefined;
 const recent: Trace[] = [];
@@ -37,15 +37,25 @@ export function beginPlaybackDiagnostic(source: Source) {
   if (recent.length > 20) recent.shift();
 }
 
-export function playbackDiagnostic(stage: Stage, source?: Source, provider?: string | null) {
+const errorCodes = new Set(['full_unavailable', 'sources_unavailable', 'share_expired', 'share_revoked',
+  'share_missing', 'share_members']);
+
+export function playbackDiagnostic(stage: Stage, source?: Source, provider?: string | null,
+  response?: { status?: number; code?: string | null }) {
   if (!active) return;
   if (source) active.source = source;
   if (provider) active.provider = provider;
   if (active.stages.length >= 16 ||
-      (stage !== 'Повтор загрузки' && active.stages.some(event => event.stage === stage))) return;
+      (!['Повтор загрузки', 'Ответ сервера', 'Запрос не завершён'].includes(stage) && active.stages.some(event => event.stage === stage))) return;
   const ms = Math.round(performance.now() - active.started);
   const terminal = active.stages.some(event => event.stage === 'Первый звук' || event.stage === 'Ошибка');
-  active.stages.push({ stage, ms });
+  const status = response?.status;
+  const code = response?.code;
+  const safeResponse = [
+    status && Number.isInteger(status) && status >= 100 && status <= 599 ? 'HTTP ' + status : '',
+    code && errorCodes.has(code) ? code : '',
+  ].filter(Boolean).join(' · ');
+  active.stages.push({ stage, ms, response: safeResponse || undefined });
   if (!terminal && (stage === 'Первый звук' || stage === 'Ошибка')) reportStartup(active, stage === 'Первый звук' ? ms : null);
 }
 
@@ -53,7 +63,8 @@ export function playbackDiagnosticText() {
   if (!active) return 'QQMusic · попыток воспроизведения в этой вкладке пока нет.';
   const labels = { library: 'Библиотека', external: 'Внешний источник', unknown: 'Источник ещё не определён' };
   const lines = ['QQMusic · диагностика воспроизведения', labels[active.source]];
-  for (const { stage, ms } of active.stages) lines.push(`${stage} · ${ms} мс`);
+  if (active.provider && providers.has(active.provider)) lines.push('Источник · ' + active.provider);
+  for (const { stage, ms, response } of active.stages) lines.push([stage, ms + ' мс', response].filter(Boolean).join(' · '));
   if (!active.stages.some(event => event.stage === 'Первый звук')) {
     lines.push(`Без звука · ${Math.round(performance.now() - active.started)} мс с момента запуска`);
   }
