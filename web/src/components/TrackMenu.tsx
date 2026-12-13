@@ -1,17 +1,17 @@
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
-import { api, request, withRequestTimeout } from '../api/client';
+import { request, withRequestTimeout } from '../api/client';
 import { setPlaybackDislike, useDisliked, type DislikeTarget } from '../lib/dislikes';
 import { STANDALONE } from '../lib/embedded';
 import { addToQueue, playNext, playPreview, useListen, usePreview, type ListenTrack } from '../lib/listen';
 import { canPlayAll } from '../lib/player';
 import { enc, navigate } from '../lib/router';
 import { copyText } from '../lib/share';
-import { attempt, toast } from '../lib/ui';
+import { toast } from '../lib/ui';
 import { artistSeed, canWave, startWave, trackSeed } from '../lib/wave';
 import { CommunityPicker } from './CommunityPicker';
 import { Icon, type IconName } from './Icon';
-import { PlaylistPicker, type PlaylistPick } from './pickers';
+import { TrackPlaylistPicker } from './TrackPlaylistPicker';
 import { Button, Field, IconButton, Sheet, cx } from './ui';
 
 export interface MenuTrack {
@@ -51,34 +51,10 @@ export function TrackMenuButton({ track, extra, className, inPlayer }: { track: 
   );
 }
 
-/** Library songs go into the playlist at once; a catalog track is downloaded into it (it appears once imported). */
-async function addToPlaylist(track: MenuTrack, pick: PlaylistPick): Promise<boolean> {
-  const name = pick.kind === 'existing' ? pick.playlist.name : pick.name;
-  if (track.nd_song_id) {
-    const r = await attempt(async () => {
-      const id = pick.kind === 'existing' ? pick.playlist.id : (await api.createPlaylist(pick.name)).id;
-      return api.addToPlaylist(id, { song_ids: [track.nd_song_id as string] });
-    }, `Добавлено в «${name}»`);
-    return !!r;
-  }
-  if (!track.ref) return false;
-  const r = await attempt(
-    () =>
-      api.download({
-        track_refs: [track.ref as string],
-        playlist_id: pick.kind === 'existing' ? pick.playlist.id : null,
-        new_playlist_name: pick.kind === 'new' ? pick.name : null,
-      }),
-    `Скачиваем — трек появится в «${name}»`,
-  );
-  return !!r;
-}
-
 /** `inPlayer`: opened from a player (the mini player, `/player` and its queue): a wave started here is the player's. */
 function TrackMenu({ track, extra, inPlayer, onClose }: { track: MenuTrack; extra?: MenuExtra[]; inPlayer?: boolean; onClose: () => void }) {
   const [communityPicking,setCommunityPicking]=useState(false);
   const [picking, setPicking] = useState(false);
-  const [busy, setBusy] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [linkToCopy, setLinkToCopy] = useState<string>();
   const trackWave = trackSeed(track);
@@ -148,20 +124,9 @@ function TrackMenu({ track, extra, inPlayer, onClose }: { track: MenuTrack; extr
     </Sheet>
   );
   if(communityPicking&&communityRef)return <CommunityPicker song={{ref:communityRef,title:track.title,artist:track.artist,duration_s:track.listen?.duration_s}} onClose={onClose}/>;
-  if (picking)
-    return (
-      <PlaylistPicker
-        open
-        busy={busy}
-        onClose={onClose}
-        onPick={async (pick) => {
-          setBusy(true);
-          const ok = await addToPlaylist(track, pick);
-          setBusy(false);
-          if (ok) onClose();
-        }}
-      />
-    );
+  const playlistRef = track.nd_song_id ? 'nd:' + track.nd_song_id : track.ref;
+  const canSave = !!playlistRef && /^(nd|dz|file):/.test(playlistRef);
+  if (picking && playlistRef) return <TrackPlaylistPicker trackRef={playlistRef} onClose={onClose} />;
 
   return (
     <Sheet open onClose={onClose} title={`${track.artist} — ${track.title}`}>
@@ -202,7 +167,7 @@ function TrackMenu({ track, extra, inPlayer, onClose }: { track: MenuTrack; extr
             />
           </>
         )}
-        {(track.nd_song_id || track.ref) && (
+        {canSave && (
           <MenuItem
             icon="playlist"
             label="Добавить в плейлист"

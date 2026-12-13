@@ -346,10 +346,17 @@ test('mobile artwork gestures, cover fallback and automatic lyrics work together
   await expect(artwork).toHaveCount(0);
   const stage = page.locator('.player-stage');
   await expect(stage).toHaveAttribute('data-lyrics-quiet', 'true');
-  await expect(transport).toBeHidden();
-  await page.getByRole('button', {name:`Автоматический текст · ${first}`}).tap();
-  await expect(stage).toHaveAttribute('data-lyrics-quiet', 'false');
   await expect(transport).toBeVisible();
+  await page.getByRole('button', {name:'Строка 2', exact:true}).tap();
+  await expect(stage).toHaveAttribute('data-lyrics-quiet', 'false');
+  await expect.poll(async () => (await audioState(page))?.time ?? 0).toBeGreaterThanOrEqual(12);
+  const lyricsScroll = stage.locator('.player-lyrics-scroll');
+  await lyricsScroll.evaluate((node) => {
+    node.dispatchEvent(new WheelEvent('wheel', {bubbles:true, deltaY:300}));
+    node.scrollTop = node.scrollHeight;
+  });
+  await expect.poll(() => lyricsScroll.evaluate(node => node.scrollTop)).toBeGreaterThan(500);
+  await expect.poll(() => lyricsScroll.evaluate(node => node.scrollTop), {timeout:8000}).toBeLessThan(400);
   await text.click();
   await expect(artwork).toBeVisible();
   await page.getByRole('button', {name:'Качество звука', exact:true}).click();
@@ -387,6 +394,62 @@ test('mobile artwork gestures, cover fallback and automatic lyrics work together
   await artwork.evaluate((node) => { (node as HTMLElement).setPointerCapture = () => {}; });
   await swipe(32, 8);
   await expect(title).toHaveText(first);
+  await stage.locator('.player-header').evaluate(node => {
+    node.dispatchEvent(new PointerEvent('pointerdown', {bubbles:true, pointerId:1, isPrimary:true, pointerType:'touch', clientX:160, clientY:28}));
+    node.dispatchEvent(new PointerEvent('pointerup', {bubbles:true, pointerId:1, isPrimary:true, pointerType:'touch', clientX:164, clientY:98}));
+  });
+  const mini = page.getByTitle('Открыть плеер');
+  await expect(mini).toBeVisible();
+  await mini.evaluate(node => {
+    node.dispatchEvent(new PointerEvent('pointerdown', {bubbles:true, pointerId:2, isPrimary:true, pointerType:'touch', clientX:100, clientY:40}));
+    node.dispatchEvent(new PointerEvent('pointerup', {bubbles:true, pointerId:2, isPrimary:true, pointerType:'touch', clientX:66, clientY:42}));
+  });
+  await expect(mini).not.toContainText(first);
+  await mini.tap();
+  await expect(title).toBeVisible();
+});
+
+test('one track can be saved to multiple playlists and undone', async ({page}, testInfo) => {
+  test.skip(testInfo.project.name !== 'chromium', 'playlist write fixture');
+  await login(page);
+  await playlist(page);
+  const rows = page.getByRole('button', {name:/^Ещё: /});
+  await rows.first().click();
+  await page.getByRole('button', {name:/^Добавить в плейлист/}).click();
+  const picker = page.getByRole('dialog', {name:'Добавить в плейлисты'});
+  const road = picker.getByRole('checkbox', {name:/Для дороги/});
+  const evening = picker.getByRole('checkbox', {name:/На вечер/});
+  await expect(picker.getByText('Уже в плейлисте').first()).toBeVisible();
+  await expect(picker.getByText('Чужой сборник')).toHaveCount(0);
+  await road.check();
+  await evening.check();
+  await picker.getByRole('button', {name:'Добавить', exact:true}).click();
+  const undo = page.getByRole('button', {name:'Отменить', exact:true});
+  await expect(undo).toBeVisible();
+  const memberships = async () => {
+    const res = await page.request.get('/api/playlists/track-memberships', {params:{ref:'nd:nd1'}});
+    expect(res.ok()).toBeTruthy();
+    return (await res.json()).filter((row: {id:string}) => ['save-a', 'save-b'].includes(row.id));
+  };
+  expect((await memberships()).map((row: {contains:boolean}) => row.contains)).toEqual([true, true]);
+  await undo.click();
+  await expect(page.getByText('Добавление отменено', {exact:true})).toBeVisible();
+  expect((await memberships()).map((row: {contains:boolean}) => row.contains)).toEqual([false, false]);
+
+  const ref = 'dz:123456789';
+  const catalogSelection = {ref, playlist_ids:['save-a', 'save-b']};
+  const queued = await page.request.post('/api/playlists/save-track', {data:catalogSelection});
+  expect(queued.ok()).toBeTruthy();
+  const reservation = await queued.json();
+  expect(reservation.queued).toBe(2);
+  const reserved = await page.request.get('/api/playlists/track-memberships', {params:{ref}});
+  expect((await reserved.json()).filter((row: {pending:boolean}) => row.pending)).toHaveLength(2);
+  const repeated = await page.request.post('/api/playlists/save-track', {data:catalogSelection});
+  expect((await repeated.json()).queued).toBe(0);
+  const cancel = await page.request.post('/api/playlists/undo-save', {data:{token:reservation.undo}});
+  expect(await cancel.json()).toEqual({undone:2, failed:0});
+  const after = await page.request.get('/api/playlists/track-memberships', {params:{ref}});
+  expect((await after.json()).filter((row: {pending:boolean}) => row.pending)).toHaveLength(0);
 });
 
 test('a silent source exposes controls and playback recovers without switching songs', async ({page}, testInfo) => {

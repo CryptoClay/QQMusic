@@ -173,7 +173,8 @@ async def join_active(s: AsyncSession, user: User, refs: list[str], *, star: boo
 
 
 async def create_batch(
-    s: AsyncSession, user: User, body: DownloadIn, *, origin: str, title: str | None = None
+    s: AsyncSession, user: User, body: DownloadIn, *, origin: str, title: str | None = None,
+    playlist_ids: list[str] | None = None,
 ) -> DownloadBatchOut:
     favorite_events = {}
     if body.favorite_event_id:
@@ -202,7 +203,7 @@ async def create_batch(
     # on the phone
     playlist_id = None if body.star else await resolve_playlist(user, body.playlist_id, body.new_playlist_name)
     track_refs = list(body.track_refs)
-    joined = set() if body.force else await join_active(s, user, track_refs, star=body.star,
+    joined = set() if body.force or playlist_ids else await join_active(s, user, track_refs, star=body.star,
                                                         favorite_event_id=body.favorite_event_id)
     track_refs = [r for r in track_refs if r not in joined]
     items = list(body.items)
@@ -237,7 +238,8 @@ async def create_batch(
         if have and (it.candidate is None or have.source_url == it.candidate.page_url):
             owned += 1
         entries.append((q, meta, it.candidate))
-    queued = await create_items(s, batch, entries, force=body.force, star=body.star, favorite_events=favorite_events)
+    queued = await create_items(s, batch, entries, force=body.force, star=body.star,
+                                favorite_events=favorite_events, playlist_ids=playlist_ids)
 
     expanding = bool(track_refs or body.album_ref or body.artist_ref)
     if expanding:
@@ -258,6 +260,7 @@ async def create_batch(
             "force": body.force,
             "star": body.star,
             "position": len(entries),
+            "playlist_ids": playlist_ids,
             "favorite_events": favorite_events,
         })
     return DownloadBatchOut(batch_id=batch.id, queued=queued + len(joined), already_owned=owned, playlist_id=playlist_id,

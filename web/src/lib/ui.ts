@@ -36,7 +36,7 @@ let toastSeq = 0;
 export function toast(text: string, kind: Toast['kind'] = 'info', link?: Toast['link']) {
   const t: Toast = { id: ++toastSeq, text, kind, link };
   toastStore.set([...toastStore.get().slice(-2), t]);
-  window.setTimeout(() => dismissToast(t.id), kind === 'error' ? 6000 : 3500);
+  window.setTimeout(() => dismissToast(t.id), link?.run ? 10000 : kind === 'error' ? 6000 : 3500);
 }
 
 export function dismissToast(id: number) {

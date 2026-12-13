@@ -15,7 +15,7 @@ import { cycleShuffle, downloadRef, hasNext, next, playListening, previousTrack,
 import { playbackDiagnosticText } from '../lib/playbackDiagnostics';
 import { copyText } from '../lib/share';
 import { toast } from '../lib/ui';
-import { coverSwipeTrack } from '../lib/playbackRecovery';
+import { coverSwipeTrack, dismissPlayerSwipe } from '../lib/playbackRecovery';
 import { providerLabel } from '../lib/format';
 import { Link, enc, goBack, navigate, useRoute } from '../lib/router';
 import { addRec, hideRec } from '../lib/smartShuffle';
@@ -38,6 +38,8 @@ export function PlayerPage() {
   const requestedPanel = route.query.get('panel');
   const [viewOverride, setViewOverride] = useState<{ request: string | null; view: PlayerView }>();
   const gesture = useRef<{ id: number; x: number; y: number; at: number } | null>(null);
+  const headerGesture = useRef<typeof gesture.current>(null);
+  const headerSwiped = useRef(false);
   const [coverTransition, setCoverTransition] = useState<'next' | 'prev'>();
   const [busy, setBusy] = useState(false);
   const desktop = useDesktop();
@@ -114,7 +116,31 @@ export function PlayerPage() {
       <div className="player-backdrop" aria-hidden="true">
         {desktop && cover && <img src={cover} alt="" />}
       </div>
-      <header className="player-header">
+      <header className="player-header"
+        onPointerDown={(event) => {
+          if (event.isPrimary) headerSwiped.current = false;
+          if (!desktop && event.isPrimary && event.pointerType === 'touch') {
+            headerGesture.current = { id: event.pointerId, x: event.clientX, y: event.clientY, at: performance.now() };
+          }
+        }}
+        onPointerCancel={(event) => {
+          if (headerGesture.current?.id === event.pointerId) headerGesture.current = null;
+        }}
+        onPointerUp={(event) => {
+          const start = headerGesture.current;
+          if (start?.id !== event.pointerId) return;
+          headerGesture.current = null;
+          if (dismissPlayerSwipe(event.clientX - start.x, event.clientY - start.y, performance.now() - start.at)) {
+            headerSwiped.current = true;
+            goBack('/home');
+          }
+        }}
+        onClickCapture={(event) => {
+          if (!event.detail || !headerSwiped.current) return;
+          headerSwiped.current = false;
+          event.preventDefault();
+          event.stopPropagation();
+        }}>
         <IconButton
           icon="down"
           label="Свернуть"
@@ -228,7 +254,7 @@ export function PlayerPage() {
               ]}
             />
           </div>
-          <div className="player-fold" inert={controlsHidden}>
+          <div className="player-fold">
             <div className="player-fold-content">
               <div className="mt-2"><SeekBar /></div>
               {phase !== 'error' && <div className="player-transport"><Transport large showRepeat={false} edgeActions={desktop ? undefined : {
@@ -258,7 +284,7 @@ export function PlayerPage() {
                   <IconButton icon="lyrics" label="Текст песни" aria-pressed={view === 'lyrics'} onClick={() => togglePanel('lyrics')} />
                   {!desktop && context === 'liked' && <ShuffleButton large />}
                 </div>
-                <div className="player-utilities">
+                <div className="player-utilities" inert={controlsHidden}>
                   <div className="flex items-center gap-1">
                     {owned || downloaded ? (
                       <span className="flex items-center gap-1.5 text-xs text-muted">
@@ -292,14 +318,9 @@ export function PlayerPage() {
         {view !== 'art' && (
           <aside key={view} className={cx('player-panel', view === 'lyrics' && 'player-panel--lyrics')}
             aria-label={view === 'queue' ? 'Список воспроизведения' : 'Текст текущего трека'}
-            onWheel={mobileLyrics && !controlsHidden ? showControls : undefined}
-            onTouchMove={mobileLyrics && !controlsHidden ? showControls : undefined}
-            onClickCapture={controlsHidden ? (event) => {
-              event.preventDefault();
-              event.stopPropagation();
-              showControls();
-            } : undefined}>
-            {controlsHidden && <button type="button" className="sr-only focus:not-sr-only" onClick={showControls}>Показать управление</button>}
+            onWheel={mobileLyrics ? showControls : undefined}
+            onTouchMove={mobileLyrics ? showControls : undefined}
+            onClick={mobileLyrics ? showControls : undefined}>
             {view === 'queue' ? <PlayerQueue timeline={!desktop} /> : (
               <PlayerLyrics
                 key={track.ref}

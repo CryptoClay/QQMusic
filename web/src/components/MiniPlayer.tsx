@@ -1,7 +1,7 @@
 import { DeviceButton } from './PlayerTools';
 import { openPlayerTool } from '../lib/playerTools';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { swipeTrack } from '../lib/playbackRecovery';
+import { coverSwipeTrack } from '../lib/playbackRecovery';
 import { providerLabel } from '../lib/format';
 import { hasNext, next, prev, seek, stopListening, useListen } from '../lib/listen';
 import { useDesktop } from '../lib/desktop';
@@ -28,7 +28,7 @@ export function MiniPlayer({ guest = false }: { guest?: boolean }) {
   const canNext = useListen((s) => hasNext(s) || (s.repeat === 'all' && !s.context.startsWith('wave:')));
   const [panel, setPanel] = useState<'queue' | 'lyrics' | null>(null);
   const box = useRef<HTMLDivElement>(null);
-  const gesture = useRef<{ x: number; y: number; at: number } | null>(null);
+  const gesture = useRef<{ id: number; x: number; y: number; at: number } | null>(null);
   const suppressClick = useRef(false);
   const desktop = useDesktop();
   const shown = !!track;
@@ -102,17 +102,20 @@ export function MiniPlayer({ guest = false }: { guest?: boolean }) {
       className="flex min-w-0 flex-1 items-center gap-3 rounded-lg"
       style={{ touchAction: 'pan-y' }}
       onPointerDown={(e) => {
+        if (!e.isPrimary) return;
         suppressClick.current = false;
-        if (e.pointerType === 'touch') gesture.current = { x: e.clientX, y: e.clientY, at: Date.now() };
+        if (e.pointerType === 'touch') {
+          gesture.current = { id: e.pointerId, x: e.clientX, y: e.clientY, at: performance.now() };
+        }
       }}
-      onPointerCancel={() => {
-        gesture.current = null;
+      onPointerCancel={(e) => {
+        if (gesture.current?.id === e.pointerId) gesture.current = null;
       }}
       onPointerUp={(e) => {
         const from = gesture.current;
+        if (from?.id !== e.pointerId) return;
         gesture.current = null;
-        if (!from) return;
-        const direction = swipeTrack(e.clientX - from.x, e.clientY - from.y, Date.now() - from.at);
+        const direction = coverSwipeTrack(e.clientX - from.x, e.clientY - from.y, performance.now() - from.at);
         if (!direction) return;
         suppressClick.current = true;
         if (direction === 'next') void next();

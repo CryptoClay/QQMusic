@@ -912,9 +912,11 @@ async def create_items(
     star: bool = False,
     start_position: int = 0,
     favorite_events: dict[str, str] | None = None,
+    playlist_ids: list[str] | None = None,
 ) -> int:
     from app.budgets import queue_budget
     await queue_budget(s, batch.user_id, len(entries))
+    destinations = playlist_ids or ([batch.target_playlist_id] if batch.target_playlist_id else [])
     for i, (q, meta, cand) in enumerate(entries):
         query_json: dict[str, Any] = {"query": q.model_dump(), "meta": meta}
         if star:
@@ -943,8 +945,8 @@ async def create_items(
                     item.status = "cancelled"
             else:
                 await download_requested(s, item)
-        if batch.target_playlist_id:
-            s.add(PendingPlaylistAdd(playlist_id=batch.target_playlist_id, user_id=batch.user_id,
+        for playlist_id in destinations:
+            s.add(PendingPlaylistAdd(playlist_id=playlist_id, user_id=batch.user_id,
                                      download_item_id=item.id, position=start_position + i))
         if item.status != "cancelled":
             await enqueue(s, "download_item", {"item_id": item.id})
@@ -1005,6 +1007,7 @@ async def handle_expand_batch(job: Job) -> None:
         if batch is None:
             return
         await create_items(s, batch, entries, force=bool(p.get("force")), star=bool(p.get("star")),
-                           start_position=int(p.get("position", 0)), favorite_events=p.get("favorite_events"))
+                           start_position=int(p.get("position", 0)), favorite_events=p.get("favorite_events"),
+                           playlist_ids=p.get("playlist_ids"))
     notify()
     bus.publish(batch.user_id, "batch", {"batch_id": batch.id, "queued": len(entries)})

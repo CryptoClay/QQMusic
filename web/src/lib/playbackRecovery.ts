@@ -13,6 +13,10 @@ export function swipeTrack(dx: number, dy: number, elapsed: number): 'next' | 'p
   return elapsed <= 700 && Math.abs(dx) >= 65 && Math.abs(dx) > Math.abs(dy) * 1.6 ? (dx < 0 ? 'next' : 'prev') : null;
 }
 
+export function dismissPlayerSwipe(dx: number, dy: number, elapsed: number): boolean {
+  return elapsed <= 900 && dy >= 42 && dy > Math.abs(dx) * 1.4;
+}
+
 /** A flick or a deliberate drag can both switch tracks on the full cover. */
 export function coverSwipeTrack(dx: number, dy: number, elapsed: number): 'next' | 'prev' | null {
   const distance = Math.abs(dx);

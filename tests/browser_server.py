@@ -114,7 +114,9 @@ async def acceptance_fixtures(request, call_next):
             return JSONResponse({"detail": "Большая обложка недоступна"}, status_code=404)
         if path == "/api/music/lyrics/find":
             line = "Автоматический текст · " + request.query_params.get("title", "")
-            return JSONResponse({"found": True, "plain_lyrics": line, "synced_lyrics": "[00:00.00]" + line})
+            synced = "[00:00.00]" + line
+            synced += "".join(f"\n[00:{i + 11:02}.00]Строка {i + 1}" for i in range(35))
+            return JSONResponse({"found": True, "plain_lyrics": line, "synced_lyrics": synced})
     if request.method == "GET" and fixture == "large-favorites" and request.url.path == "/api/nd/liked":
         tracks = []
         for i in range(1, 1459):
@@ -306,6 +308,7 @@ app.router.lifespan_context = lifespan
 
 
 nd_users = dict.fromkeys(("admin", "listener", "editor"), "test")
+saved_playlists = {"save-a": [], "save-b": [], "save-other": []}
 
 
 def nd(request):
@@ -348,8 +351,25 @@ def nd(request):
                     "duration": 18000,
                 }
                 for i in range(1, 17)
+            ] + [
+                {"id": pid, "name": label, "owner": owner, "songCount": len(saved_playlists[pid])}
+                for pid, label, owner in (
+                    ("save-a", "Для дороги", "listener"),
+                    ("save-b", "На вечер", "listener"),
+                    ("save-other", "Чужой сборник", "editor"),
+                )
             ]
         }
+    elif ep == "getPlaylist" and p.get("id") in saved_playlists:
+        pid = p["id"]
+        rows = saved_playlists[pid]
+        body["playlist"] = {"id": pid, "owner": "listener" if pid != "save-other" else "editor",
+                            "songCount": len(rows), "entry": rows}
+    elif ep == "updatePlaylist" and p.get("playlistId") in saved_playlists:
+        rows = saved_playlists[p["playlistId"]]
+        for index in sorted(map(int, p.get_list("songIndexToRemove")), reverse=True):
+            del rows[index]
+        rows.extend(song for id_ in p.get_list("songIdToAdd") for song in songs if song["id"] == id_)
     elif ep == "getPlaylist":
         body["playlist"] = {
             "id": p.get("id"),

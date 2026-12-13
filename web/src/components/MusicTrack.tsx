@@ -114,7 +114,8 @@ export function MusicTrack({
   const [findMessage, setFindMessage] = useState('');
   const lyricBox = useRef<HTMLDivElement>(null),
     activeLine = useRef<HTMLButtonElement>(null);
-  const manualScrollUntil = useRef(0);
+  const [following, setFollowing] = useState(true);
+  const resumeScroll = useRef<number | undefined>(undefined);
   const lines = useMemo(() => parseLrc(lyric.synced), [lyric.synced]);
   const reading = immersive && !!(lines.length || lyric.plain) && !edit && !res.error;
   useEffect(() => {
@@ -125,17 +126,24 @@ export function MusicTrack({
   for (let i = lines.length - 1; i >= 0; i--) {
     if (lines[i].time <= position) { active = i; break; }
   }
-  const holdScroll = () => { manualScrollUntil.current = performance.now() + 4500; };
+  const holdScroll = () => {
+    if (!lines.length) return;
+    setFollowing(false);
+    window.clearTimeout(resumeScroll.current);
+    resumeScroll.current = window.setTimeout(() => setFollowing(true), 6000);
+  };
   useEffect(() => {
-    const box = lyricBox.current,
-      line = activeLine.current;
-    if (box && line && performance.now() >= manualScrollUntil.current) {
-      const text = line.getBoundingClientRect(),
-        area = box.getBoundingClientRect();
-      const target = box.scrollTop + text.top - area.top - (area.height - text.height) * 0.46;
-      box.scrollTo({ top: Math.max(0, target), behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-    }
-  }, [active, lines]);
+    setFollowing(true);
+    return () => window.clearTimeout(resumeScroll.current);
+  }, [refId]);
+  useEffect(() => {
+    const box = lyricBox.current;
+    if (!box || !following || !lines.length) return;
+    const text = activeLine.current?.getBoundingClientRect();
+    const area = box.getBoundingClientRect();
+    const target = text ? box.scrollTop + text.top - area.top - (area.height - text.height) * 0.46 : 0;
+    box.scrollTo({ top: Math.max(0, target), behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  }, [active, lines, following]);
   const begin = () => {
     const d = res.data;
     if (!d) return;
@@ -239,7 +247,16 @@ export function MusicTrack({
               </p>
             )}
             {!reading && res.data.version.note && <p className="text-sm text-muted">{res.data.version.note}</p>}
-            <div ref={lyricBox} className={immersive ? 'player-lyrics-scroll overflow-y-auto' : 'max-h-80 space-y-3 overflow-y-auto'} aria-label="Текст песни" onTouchMove={holdScroll} onWheel={holdScroll}>
+            <div ref={lyricBox} className={immersive ? 'player-lyrics-scroll overflow-y-auto' : 'max-h-80 space-y-3 overflow-y-auto'} aria-label="Текст песни" tabIndex={lines.length ? 0 : undefined}
+              onTouchMove={holdScroll} onWheel={(event) => { if (event.deltaY) holdScroll(); }}
+              onPointerDown={(event) => {
+                const box = event.currentTarget;
+                if (event.target === box && box.offsetWidth > box.clientWidth &&
+                    event.clientX >= box.getBoundingClientRect().left + box.clientWidth) holdScroll();
+              }}
+              onKeyDown={(event) => {
+                if (['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End'].includes(event.key)) holdScroll();
+              }}>
               {lines.length ? (
                 lines.map((line, i) => (
                   <button
@@ -248,7 +265,8 @@ export function MusicTrack({
                     key={`${line.time}:${i}`}
                     disabled={!onSeek}
                     onClick={() => {
-                      manualScrollUntil.current = 0;
+                      window.clearTimeout(resumeScroll.current);
+                      setFollowing(true);
                       onSeek?.(line.time);
                     }}
                     aria-current={i === active ? 'true' : undefined}
