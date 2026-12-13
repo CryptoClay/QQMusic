@@ -366,6 +366,7 @@ function PlayerLyrics(props: Pick<Parameters<typeof MusicTrack>[0],
 function contextLabel(context: string): string {
   if (context.startsWith('wave:')) return 'Моя волна';
   if (context.startsWith('mix:')) return 'Микс дня';
+  if (context.startsWith('playlist:')) return 'Плейлист';
   return (
     (
       {

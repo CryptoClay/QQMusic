@@ -136,14 +136,26 @@ async def artists(user: User = Depends(current_user)):
 
 
 @router.get("/artists/{artist_id}", response_model=NdArtistPageOut)
-async def artist(artist_id: str, user: User = Depends(current_user)):
+async def artist(artist_id: str, user: User = Depends(current_user),
+                 s: AsyncSession = Depends(get_session, scope="function")):
     a = await nd_call(user, lambda nd: nd.get_artist(artist_id))
     if not a.get("id"):
         raise HTTPException(404, "Исполнитель не найден")
     # newest year first, albums without a year last, ties by title
     albums_ = sorted(a.get("album") or [], key=lambda x: (not x.get("year"), -(x.get("year") or 0),
                                                           (x.get("name") or x.get("title") or "").casefold(), x.get("id") or ""))
-    return NdArtistPageOut(artist=artist_out(a), albums=[album_out(x) for x in albums_])
+    songs = []
+    if a.get("name"):
+        try:
+            matches = await nd_call(user, lambda nd: nd.search3(a["name"], song_count=100))
+        except HTTPException:
+            matches = {}
+        album_ids = {row["id"] for row in albums_}
+        songs = [row for row in (matches.get("song") or []) if row.get("artistId") == artist_id
+                 or row.get("albumId") in album_ids]
+        songs.sort(key=lambda row: (-(row.get("playCount") or 0), not row.get("starred")))
+    return NdArtistPageOut(artist=artist_out(a), albums=[album_out(x) for x in albums_],
+                           top_tracks=await songs_out(s, songs[:10]))
 
 
 @router.get("/liked", response_model=NdLikedOut)

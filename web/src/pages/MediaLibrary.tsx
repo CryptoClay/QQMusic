@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api } from '../api/client';
 import type { NdAlbumOut, NdArtistOut, NdSongOut } from '../api/types';
+import { CollectionHeading } from '../components/CollectionHeading';
+import { forgetOpenedCollection, useOpenedCollection } from '../lib/collectionHistory';
 import { playAll, TrackRow } from '../components/catalog';
 import { Icon } from '../components/Icon';
 import { LikeButton } from '../components/LikeButton';
@@ -11,7 +13,7 @@ import { useQuery } from '../lib/insights';
 import { useDesktop } from '../lib/desktop';
 import { useHubEvent } from '../lib/events';
 import { useAsync, useRememberScrollX } from '../lib/hooks';
-import { Link, enc, navigate } from '../lib/router';
+import { Link, enc, goBack, navigate, useRouteView } from '../lib/router';
 import { useSession } from '../lib/session';
 import { attempt, confirmDialog } from '../lib/ui';
 import { useSmartForPage, useSmartPage } from '../lib/smartShuffle';
@@ -82,7 +84,7 @@ export function NdArtistBubble({ artist, radio = false }: { artist: NdArtistOut;
 
 /** «Слушать» and «Перемешать» for a whole list. */
 export function ListActions({ tracks, context, children }: { tracks: readonly NdSongOut[]; context?: string; children?: ReactNode }) {
-  const smart = useSmartForPage() && (context === 'playlist' || context === 'liked'); // «Перемешать» is the smart shuffle
+  const smart = useSmartForPage() && (context?.startsWith('playlist:') || context === 'liked'); // «Перемешать» is the smart shuffle
   if (!tracks.length && !children) return null;
   return (
     <div className="flex gap-2 px-4 pb-3 pt-1">
@@ -303,9 +305,20 @@ export function ArtistRow({ artists, rowKey, radio }: { artists: NdArtistOut[]; 
 }
 
 export function PlaylistPage({ id }: { id: string }) {
+  const { me } = useSession();
   const res = useAsync((s) => api.playlist(id, s), [id]);
   const p = res.data;
-  useSmartPage(`playlist:${id}`, p?.name ?? null);
+  const context = 'playlist:' + id;
+  useSmartPage(context, p?.name ?? null);
+  useOpenedCollection(p && {
+    kind: 'playlist', to: '/playlist/' + enc(id), title: p.name, subtitle: tracksWord(p.song_count),
+    cover: p.tracks[0]?.cover_small_url || p.tracks[0]?.cover_url,
+  });
+  const [filter, setFilter] = useRouteView<string>('playlist-filter:' + id, '');
+  const needle = filter.trim().toLocaleLowerCase('ru');
+  const rows = p?.tracks.map((track, index) => ({ track, index })).filter(({ track }) =>
+    (track.title + ' ' + track.artist).toLocaleLowerCase('ru').includes(needle)) ?? [];
+  const visible = rows.map(({ track }) => track);
 
   const remove = async (i: number, t: NdSongOut) => {
     if (await attempt(() => api.removeFromPlaylist(id, [i]), `«${t.title}» убран из плейлиста`))
@@ -313,7 +326,10 @@ export function PlaylistPage({ id }: { id: string }) {
   };
   const drop = async () => {
     if (!p || !(await confirmDialog({ title: `Удалить плейлист «${p.name}»?`, body: 'Песни останутся в библиотеке.', okLabel: 'Удалить', danger: true }))) return;
-    if (await attempt(() => api.deletePlaylist(id), 'Плейлист удалён')) navigate('/playlists', { replace: true });
+    if (await attempt(() => api.deletePlaylist(id), 'Плейлист удалён')) {
+      forgetOpenedCollection(me.id, '/playlist/' + enc(id));
+      navigate('/playlists', { replace: true });
+    }
   };
 
   if (res.loading) return (<><PageHeader title="Плейлист" back="/playlists" /><SkeletonRows /></>);
@@ -326,13 +342,21 @@ export function PlaylistPage({ id }: { id: string }) {
         title={p.name}
         sub={[tracksWord(p.song_count), p.duration_s ? fmtLength(p.duration_s) : null].filter(Boolean).join(' · ')}
       />
-      <ListActions tracks={p.tracks} context="playlist" />
+      <ListActions tracks={visible} context={context} />
       {p.tracks.length > 0 && <div className="px-4 pb-3">
         <Link className="inline-flex min-h-11 items-center text-sm text-accent"
           to={`/community-playlists?source=${enc(id)}&name=${enc(p.name)}`}>Подготовить публикацию</Link>
       </div>}
       {p.tracks.length ? (
-        <SongList tracks={p.tracks} extra={(t, i) => [{ icon: 'x', label: 'Убрать из плейлиста', onClick: () => void remove(i, t) }]} />
+        <>
+          <div className="px-4 pb-2">
+            <input className="input max-w-sm" type="search" aria-label="Поиск по трекам плейлиста" placeholder="Найти трек"
+              value={filter} onChange={(event) => setFilter(event.target.value)} />
+          </div>
+          {rows.length ? <SongList tracks={visible} context={context}
+            extra={(t, i) => [{ icon: 'x', label: 'Убрать из плейлиста', onClick: () => void remove(rows[i].index, t) }]} />
+            : <Empty icon="search" title="Треки не найдены" />}
+        </>
       ) : (
         <Empty icon="playlist" title="Плейлист пуст" text="Добавляйте треки через ⋯ → «Добавить в плейлист»." />
       )}
@@ -391,21 +415,13 @@ export function NdArtistPage({ id }: { id: string }) {
   const { starting } = useWave();
   if (res.loading) return (<><PageHeader title="Исполнитель" back="/artists" /><SkeletonRows /></>);
   if (!res.data) return (<><PageHeader title="Исполнитель" back="/artists" /><ErrorState text={res.error ?? 'Исполнитель не найден'} onRetry={() => res.reload()} /></>);
-  const { artist, albums } = res.data;
+  const { artist, albums, top_tracks = [] } = res.data;
   return (
     <div>
-      <PageHeader
-        title={artist.name}
-        back="/artists"
-        right={<LikeButton targetType="artist" ndId={artist.id} title={artist.name} data={{ name: artist.name }} />}
-      />
-      <Hero
-        cover={customCover || artist.cover_url || albums[0]?.cover_url}
-        round
-        title={artist.name}
-        sub={albumsWord(albums.length)}
-        right={
-          canWave() && (
+      <CollectionBack fallback="/artists" />
+      <CollectionHeading cover={customCover || artist.cover_url || albums[0]?.cover_url}
+        portrait title={artist.name} details={albumsWord(albums.length)} actions={<>
+          {canWave() && (
             <Button
               variant="primary"
               icon="wave"
@@ -414,15 +430,21 @@ export function NdArtistPage({ id }: { id: string }) {
             >
               Радио по исполнителю
             </Button>
-          )
-        }
+          )}
+          <LikeButton targetType="artist" ndId={artist.id} title={artist.name} data={{ name: artist.name }} />
+        </>}
       />
+      {!!top_tracks.length && <section aria-label="Популярные треки">
+        <SectionTitle>Популярные треки</SectionTitle>
+        <SongList tracks={top_tracks} context="artist" />
+      </section>}
+      {!!albums.length && <section aria-label="Релизы">
+        <SectionTitle>Релизы</SectionTitle>
+        <div className="collection-strip">
+          {albums.map(a => <NdAlbumCard key={a.id} album={a} showArtist={false} />)}
+        </div>
+      </section>}
       <MusicProfile kind="artist" refId={`nd:${id}`} onCover={setCustomCover}/>
-      <div className="grid grid-cols-2 gap-4 px-4 pb-4 sm:grid-cols-3">
-        {albums.map((a) => (
-          <NdAlbumCard key={a.id} album={a} showArtist={false} />
-        ))}
-      </div>
     </div>
   );
 }
@@ -430,22 +452,22 @@ export function NdArtistPage({ id }: { id: string }) {
 export function NdAlbumPage({ id }: { id: string }) {
   const [customCover,setCustomCover] = useState('');
   const res = useAsync((s) => api.ndAlbum(id, s), [id]);
+  useOpenedCollection(res.data && {
+    kind: 'album', to: '/lib/album/' + enc(id), title: res.data.title, subtitle: res.data.artist,
+    cover: customCover || res.data.cover_url,
+  });
   if (res.loading) return (<><PageHeader title="Альбом" back="/library" /><SkeletonRows /></>);
   if (!res.data) return (<><PageHeader title="Альбом" back="/library" /><ErrorState text={res.error ?? 'Альбом не найден'} onRetry={() => res.reload()} /></>);
   const a = res.data;
-  const tracks = a.tracks ?? [];
+  const tracks = [...(a.tracks ?? [])].sort((a, b) => trackDisc(a) - trackDisc(b) || (a.track_no ?? 0) - (b.track_no ?? 0));
+  const discs = [...new Set(tracks.map(trackDisc))];
   return (
     <div>
-      <PageHeader
-        title={a.title}
-        sub={a.artist}
-        back="/library"
-        right={<LikeButton targetType="album" ndId={a.id} title={a.title} data={{ name: a.title, artist: a.artist }} />}
-      />
-      <Hero
+      <CollectionBack fallback="/library" />
+      <CollectionHeading
         cover={customCover || a.cover_url?.replace(/size=\d+/, 'size=600')}
         title={a.title}
-        sub={
+        details={
           <>
             {a.artist_id ? (
               <Link to={`/lib/artist/${enc(a.artist_id)}`} className="font-medium text-fg hover:underline">
@@ -457,18 +479,33 @@ export function NdAlbumPage({ id }: { id: string }) {
             {[a.year, tracksWord(a.song_count), a.duration_s ? fmtLength(a.duration_s) : null].filter(Boolean).map((x) => ` · ${x}`)}
           </>
         }
+        actions={<>
+          {tracks.length > 0 && <Button variant="primary" icon="play" onClick={() => playAll(tracks, { context: 'album' })}>Слушать</Button>}
+          <LikeButton targetType="album" ndId={a.id} title={a.title} data={{ name: a.title, artist: a.artist }} />
+          {tracks.length > 0 && <IconButton icon="shuffle" label="Перемешать"
+            onClick={() => playAll(tracks, { context: 'album', shuffle: true })} />}
+        </>}
       />
-      <ListActions tracks={tracks} context="album" />
-      <ul>
-      <MusicProfile kind="album" refId={`nd:${id}`} onCover={setCustomCover}/>
-      {tracks.map((t, i) => (
+      {discs.map(disc => <section key={disc} aria-label={discs.length > 1 ? 'Диск ' + disc : 'Треки'}>
+        {discs.length > 1 && <SectionTitle>Диск {disc}</SectionTitle>}
+        <ul>{tracks.filter(t => trackDisc(t) === disc).map((t, i) => (
           <li key={`${t.nd_song_id}:${i}`}>
-            <TrackRow track={t} number={t.track_no ?? i + 1} queue={tracks} link={false} />
+            <TrackRow track={t} number={t.track_no ?? i + 1} queue={tracks} link={false} context="album" />
           </li>
-        ))}
-      </ul>
+        ))}</ul>
+      </section>)}
+      {!tracks.length && <Empty icon="disc" title="В альбоме пока нет треков" />}
+      <MusicProfile kind="album" refId={`nd:${id}`} onCover={setCustomCover}/>
     </div>
   );
+}
+
+function trackDisc({ disc_no }: NdSongOut) { return disc_no || 1; }
+
+function CollectionBack({ fallback }: { fallback: string }) {
+  return <div className="pt-safe px-2">
+    <IconButton icon="back" label="Назад" onClick={() => goBack(fallback)} />
+  </div>;
 }
 
 /** «Все альбомы» of the library, by name, a page at a time. */

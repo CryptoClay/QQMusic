@@ -1,6 +1,8 @@
+import { CollectionHeading } from '../components/CollectionHeading';
+import { useOpenedCollection } from '../lib/collectionHistory';
 import { CatalogLinkPicker } from '../components/CatalogLinkPicker';
 import { request } from '../api/client';
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { api, libraryCoverUrl } from '../api/client';
 import type { LibAlbumOut, LibTrackOut, ReleaseType } from '../api/types';
 import { Icon } from '../components/Icon';
@@ -11,10 +13,11 @@ import { useLibraryReview } from '../lib/libraryCare';
 import { useSession } from '../lib/session';
 import { useAsync } from '../lib/hooks';
 import { LikeButton } from '../components/LikeButton';
+import { useTrackPress } from '../lib/trackPress';
 import { TrackMenuButton } from '../components/TrackMenu';
 import { listen, listenAll, type ListenTrack } from '../lib/listen';
 import { canPlay, playList } from '../lib/player';
-import { navigate } from '../lib/router';
+import { goBack, navigate } from '../lib/router';
 import { attempt, confirmDialog, toast } from '../lib/ui';
 import { ReleaseTypeSelect } from './Library';
 
@@ -30,6 +33,10 @@ export function LibraryAlbumPage({ id }: { id: number }) {
   const [picker, setPicker] = useState<'move' | 'merge' | null>(null);
   const [pickBusy, setPickBusy] = useState(false);
   const [editTrack, setEditTrack] = useState<LibTrackOut | null>(null);
+  useOpenedCollection(res.data && {
+    kind: 'album', to: '/library/album/' + id, title: res.data.title, subtitle: res.data.album_artist,
+    cover: res.data.has_cover ? libraryCoverUrl(id, 180) : null,
+  });
 
   if (res.loading)
     return (
@@ -49,6 +56,7 @@ export function LibraryAlbumPage({ id }: { id: number }) {
   const album = res.data;
   const tracks = [...(album.tracks ?? [])].sort((a, b) => (a.disc_no ?? 1) - (b.disc_no ?? 1) || (a.track_no ?? 0) - (b.track_no ?? 0));
   const total = tracks.reduce((s, t) => s + (t.duration_s ?? 0), 0);
+  const multiDisc = new Set(tracks.map(track => track.disc_no || 1)).size > 1;
   const allSelected = tracks.length > 0 && selected.size === tracks.length;
   // Tracks Navidrome has scanned play in album order: in the app's player, in a browser in the page's own one.
   const playable = tracks.filter((t) => t.nd_song_id);
@@ -111,20 +119,19 @@ export function LibraryAlbumPage({ id }: { id: number }) {
 
   return (
     <div className={selected.size ? 'pb-20' : ''}>
-      <PageHeader
-        title={album.title}
-        sub={album.album_artist}
-        back="/library"
-        right={
-          <>
+      <div className="pt-safe px-2"><IconButton icon="back" label="Назад" onClick={() => goBack('/library')} /></div>
+      <CollectionHeading title={album.title} cover={album.has_cover ? libraryCoverUrl(album.id, 600, coverRev) : null}
+        details={[album.album_artist, album.year, tracksWord(tracks.length), total ? fmtLength(total) : null].filter(Boolean).join(' · ')}
+        actions={<>
+            {playable.length > 0 && <Button variant="primary" icon="play" onClick={() => playFrom()}>Слушать</Button>}
             <LikeButton targetType="album" ndId={album.nd_album_id}
               refId={album.deezer_album_id ? `dz:${album.deezer_album_id}` : null}
               title={album.title} data={{ name: album.title, artist: album.album_artist }} />
             {canEdit && <IconButton icon="merge" label="Объединить с другим альбомом" onClick={() => setPicker('merge')} />}
-          </>
-        }
-      />
+        </>} />
 
+      {canEdit && <details className="mx-4 mb-2 rounded-lg border border-line py-2">
+        <summary className="min-h-8 cursor-pointer px-4 text-sm font-semibold">Изменить альбом</summary>
       <AlbumForm
         album={album}
         coverSrc={album.has_cover ? libraryCoverUrl(album.id, 600, coverRev) : null}
@@ -134,6 +141,7 @@ export function LibraryAlbumPage({ id }: { id: number }) {
           setCoverRev(Date.now());
         }}
       />
+      </details>}
 
       <SectionTitle
         right={
@@ -147,55 +155,19 @@ export function LibraryAlbumPage({ id }: { id: number }) {
         Треки <span className="text-base font-normal text-dim">{tracks.length ? `${tracks.length} · ${fmtLength(total)}` : ''}</span>
       </SectionTitle>
 
-      {playable.length > 0 && (
-        <div className="px-4 pb-2">
-          <Button variant="primary" icon="play" block onClick={() => playFrom()}>
-            Слушать
-          </Button>
-        </div>
-      )}
-
       {tracks.length === 0 ? (
         <p className="px-4 py-6 text-center text-muted">В альбоме нет треков. Перенесите их сюда из других альбомов или загрузите файлы.</p>
       ) : (
         <ul>
-          {tracks.map((t) => (
-            <li key={t.id} className={cx('flex items-center pr-1', selected.has(t.id) && 'bg-accent/5')}>
-              {canEdit && <Checkbox checked={selected.has(t.id)} onChange={(v) => toggle(t.id, v)} label={`Выбрать «${t.title}»`} />}
-              <button type="button" className="flex min-w-0 flex-1 items-center gap-2 py-2 text-left" onClick={() => canEdit ? setEditTrack(t) : t.nd_song_id && playFrom(t)} aria-label={`${canEdit ? "Изменить теги" : "Слушать"} «${t.title}»`}>
-                <span className="w-6 shrink-0 text-center text-sm tabular-nums text-dim">{t.track_no ?? '–'}</span>
-                <span className="min-w-0 flex-1">
-                  <span className="flex items-center gap-1.5">
-                    <span className="truncate text-[15px]">{t.title}</span>
-                    {t.locked && (
-                      <span className="shrink-0 text-dim" title="Ранняя (оригинальная) копия: повторная загрузка её не заменит" aria-label="Оригинальная копия">
-                        <Icon name="lock" size={13} />
-                      </span>
-                    )}
-                  </span>
-                  <span className="flex items-center gap-1.5 text-[13px] text-muted">
-                    {t.explicit && <ExplicitBadge />}
-                    <span className="truncate">
-                      {[t.artist !== album.album_artist ? t.artist : null, t.codec?.toUpperCase(), t.bitrate_kbps ? `${t.bitrate_kbps} kbps` : null, providerLabel(t.source)]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </span>
-                  </span>
-                  {(t.warnings ?? []).map((w, i) => (
-                    <span key={i} className="flex items-center gap-1 text-xs text-warn">
-                      <Icon name="alert" size={12} /> {warningText(w)}
-                    </span>
-                  ))}
-                </span>
-                <span className="shrink-0 text-xs tabular-nums text-dim">{fmtDuration(t.duration_s)}</span>
-              </button>
-              <LikeButton songId={t.nd_song_id} title={t.title} className="w-10" />
-              {playable.includes(t) && (
-                <IconButton icon="play" label={`Слушать «${t.title}»`} className="!text-accent" size={20} onClick={() => playFrom(t)} />
-              )}
-              {canEdit && <IconButton icon="trash" label={`Удалить «${t.title}»`} className="text-dim hover:text-danger" size={20} onClick={() => deleteTrack(t)} />}
-              {t.nd_song_id && <TrackMenuButton track={{ title: t.title, artist: t.artist, nd_song_id: t.nd_song_id }} className="-ml-2 w-8" />}
-            </li>
+          {tracks.map((t, i) => (
+            <Fragment key={t.id}>
+            {multiDisc && (i === 0 || (t.disc_no || 1) !== (tracks[i - 1].disc_no || 1)) &&
+              <li><h3 className="px-4 pb-1 pt-3 text-sm font-semibold text-muted">Диск {t.disc_no || 1}</h3></li>}
+            <LibraryAlbumTrackRow track={t} albumArtist={album.album_artist}
+              canEdit={canEdit} selected={selected.has(t.id)} onSelect={value => toggle(t.id, value)}
+              playback={t.nd_song_id ? asListen(t) : undefined} onPlay={() => playFrom(t)}
+              onEdit={() => setEditTrack(t)} onDelete={() => void deleteTrack(t)} />
+            </Fragment>
           ))}
         </ul>
       )}
@@ -230,6 +202,57 @@ export function LibraryAlbumPage({ id }: { id: number }) {
         }}
       />
     </div>
+  );
+}
+
+function LibraryAlbumTrackRow({ track: t, albumArtist, playback, canEdit, selected, onSelect, onPlay, onEdit, onDelete }: {
+  track: LibTrackOut;
+  albumArtist: string;
+  playback?: ListenTrack;
+  canEdit: boolean;
+  selected: boolean;
+  onSelect: (checked: boolean) => void;
+  onPlay: () => void;
+  onEdit: () => void;
+  onDelete: () => void;
+}) {
+  const { press, menu, setMenu } = useTrackPress('library:' + t.id);
+  return (
+    <li className={cx('track-interactive flex items-center pr-1', selected && 'bg-accent/5')}>
+      {canEdit && <Checkbox checked={selected} onChange={onSelect} label={`Выбрать «${t.title}»`} />}
+      <button {...press} type="button" className="track-press flex min-w-0 flex-1 items-center gap-2 py-2 text-left" onClick={onPlay} disabled={!t.nd_song_id} aria-label={`Слушать «${t.title}»`}>
+        <span className="w-6 shrink-0 text-center text-sm tabular-nums text-dim">{t.track_no ?? '–'}</span>
+        <span className="min-w-0 flex-1">
+          <span className="flex items-center gap-1.5">
+            <span className="truncate text-[15px]">{t.title}</span>
+            {t.locked && (
+              <span className="shrink-0 text-dim" title="Ранняя (оригинальная) копия: повторная загрузка её не заменит" aria-label="Оригинальная копия">
+                <Icon name="lock" size={13} />
+              </span>
+            )}
+          </span>
+          <span className="flex items-center gap-1.5 text-[13px] text-muted">
+            {t.explicit && <ExplicitBadge />}
+            <span className="truncate">
+              {[t.artist !== albumArtist ? t.artist : null, t.codec?.toUpperCase(), t.bitrate_kbps ? `${t.bitrate_kbps} kbps` : null, providerLabel(t.source)]
+                .filter(Boolean)
+                .join(' · ')}
+            </span>
+          </span>
+          {(t.warnings ?? []).map((w, i) => (
+            <span key={i} className="flex items-center gap-1 text-xs text-warn">
+              <Icon name="alert" size={12} /> {warningText(w)}
+            </span>
+          ))}
+        </span>
+        <span className="shrink-0 text-xs tabular-nums text-dim">{fmtDuration(t.duration_s)}</span>
+      </button>
+      <LikeButton songId={t.nd_song_id} title={t.title} className="w-10" />
+      {canEdit && <IconButton icon="edit" label={`Изменить теги «${t.title}»`} size={20} onClick={onEdit} />}
+      {canEdit && <IconButton icon="trash" label={`Удалить «${t.title}»`} className="text-dim hover:text-danger" size={20} onClick={onDelete} />}
+      {t.nd_song_id && <TrackMenuButton shortcuts={{ menu, setMenu }}
+        track={{ title: t.title, artist: t.artist, nd_song_id: t.nd_song_id, ref: playback?.ref, listen: playback }} className="-ml-2 w-8" />}
+    </li>
   );
 }
 

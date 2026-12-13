@@ -1,11 +1,13 @@
 import { useMemo, useRef, useState } from 'react';
+import { CollectionHeading } from '../components/CollectionHeading';
+import { useOpenedCollection } from '../lib/collectionHistory';
 import { MusicProfile } from '../components/MusicProfile';
 import { api } from '../api/client';
 import type { TrackOut } from '../api/types';
 import { TrackRow, listenTrack } from '../components/catalog';
 import { LikeButton } from '../components/LikeButton';
 import { PlaylistPicker, type PlaylistPick } from '../components/pickers';
-import { Button, Cover, ErrorState, ExplicitBadge, IconButton, Loading, OwnedBadge } from '../components/ui';
+import { Button, ErrorState, ExplicitBadge, IconButton, Loading, OwnedBadge } from '../components/ui';
 import { startDownload } from '../lib/actions';
 import { useHubEvent } from '../lib/events';
 import { listen } from '../lib/listen';
@@ -25,6 +27,10 @@ export function AlbumPage({ refId }: { refId: string }) {
   const [starBusy, setStarBusy] = useState(false);
   const [starred, setStarred] = useState(false);
   const reloadTimer = useRef<number | undefined>(undefined);
+  useOpenedCollection(res.data && {
+    kind: 'album', to: '/album/' + enc(refId), title: res.data.title, subtitle: res.data.artist,
+    cover: customCover || res.data.cover_small_url || res.data.cover_url,
+  });
 
   // New imports may complete tracks of this album: refetch (debounced, bypassing the cache).
   useHubEvent('library', (e) => {
@@ -138,11 +144,7 @@ export function AlbumPage({ refId }: { refId: string }) {
           <div className="absolute inset-0 bg-gradient-to-b from-transparent via-bg/50 to-bg" />
         </div>
         <Bar overlay />
-        <div className="relative flex flex-col items-center px-6 pb-4 text-center">
-          <Cover src={customCover || album.cover_url} alt={album.title} className="aspect-square w-[min(64vw,260px)] shadow-2xl" icon="disc" />
-          <h1 className="mt-4 text-2xl font-extrabold leading-tight">{album.title}</h1>
-          <LikeButton targetType="album" refId={album.ref} title={album.title} size={24}
-            data={{ name: album.title, artist: album.artist, artist_ref: album.artist_ref }} />
+        <CollectionHeading title={album.title} cover={customCover || album.cover_url} details={<>
           {album.artist_ref ? (
             <Link to={`/artist/${enc(album.artist_ref)}`} className="mt-1 font-semibold hover:underline">
               {album.artist}
@@ -150,29 +152,31 @@ export function AlbumPage({ refId }: { refId: string }) {
           ) : (
             <div className="mt-1 font-semibold">{album.artist}</div>
           )}
-          <div className="mt-1 flex flex-wrap items-center justify-center gap-x-1.5 text-sm text-muted">
+          <div className="mt-1 flex flex-wrap items-center justify-center gap-x-1.5 text-sm text-muted min-[720px]:justify-start">
             {album.explicit && <ExplicitBadge />}
             <span>{[recordTypeLabel(album.record_type), year, tracks.length ? tracksWord(tracks.length) : null, total ? fmtLength(total) : null].filter(Boolean).join(' · ')}</span>
           </div>
           <div className="mt-2">
             <OwnedBadge status={album.owned_status} count={album.owned_count} total={tracks.length || album.nb_tracks} />
           </div>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-2 gap-2 px-4 pb-2">
+        </>} actions={<>
         {playable.length > 0 && (
-          <Button variant="primary" icon="play" className="col-span-2" onClick={() => play()}>
+          <Button variant="primary" icon="play" onClick={() => play()}>
             {playable.length === tracks.length ? 'Слушать' : `Слушать ${playable.length} из ${tracks.length}`}
           </Button>
         )}
         {listenAll && (
-          <Button variant="primary" icon="play" className="col-span-2" onClick={listenAll}>
+          <Button variant="primary" icon="play" onClick={listenAll}>
             Слушать
           </Button>
         )}
+        <LikeButton targetType="album" refId={album.ref} title={album.title} size={24}
+          data={{ name: album.title, artist: album.artist, artist_ref: album.artist_ref }} />
+        </>} />
+      </div>
+      <div className="collection-actions">
         {!(playable.length > 0 && missing.length === 0) && (
-          <Button variant={playable.length > 0 || listenAll ? 'secondary' : 'primary'} icon="download" className="col-span-2" busy={dlBusy} disabled={missing.length === 0} onClick={downloadAlbum}>
+          <Button variant={playable.length > 0 || listenAll ? 'secondary' : 'primary'} icon="download" busy={dlBusy} disabled={missing.length === 0} onClick={downloadAlbum}>
             {missing.length === 0 ? 'Всё скачано' : owned.length ? `Скачать недостающие ${missing.length} из ${tracks.length}` : 'Скачать альбом'}
           </Button>
         )}
@@ -182,14 +186,12 @@ export function AlbumPage({ refId }: { refId: string }) {
         <Button icon={starred ? 'check' : 'star'} busy={starBusy} onClick={star} className={starred ? '!text-accent' : ''}>
           {starred ? 'В коллекции' : 'В коллекцию'}
         </Button>
+        <Button small variant="ghost" icon="note" onClick={()=>navigate(`/requests?kind=album&ref=${encodeURIComponent(album.ref)}&artist=${encodeURIComponent(album.artist)}&title=${encodeURIComponent(album.title)}`)}>Попросить добавить альбом</Button>
       </div>
-
-      <div className="px-4 pb-3"><Button small icon="note" onClick={()=>navigate(`/requests?kind=album&ref=${encodeURIComponent(album.ref)}&artist=${encodeURIComponent(album.artist)}&title=${encodeURIComponent(album.title)}`)}>Попросить добавить альбом</Button></div>
-      <MusicProfile kind="album" refId={refId} onCover={setCustomCover}/>
       <section aria-label="Треки" className="pt-2">
         {discs.map(([disc, list]) => (
           <div key={disc}>
-            {discs.length > 1 && <div className="px-4 pb-1 pt-3 text-sm font-semibold text-muted">Диск {disc}</div>}
+            {discs.length > 1 && <h2 className="px-4 pb-1 pt-3 text-sm font-semibold text-muted">Диск {disc}</h2>}
             {list.map((t, i) => (
               <TrackRow key={t.ref} track={t} number={t.track_no ?? i + 1} link={false} onPlay={() => play(t)} queue={tracks} />
             ))}
@@ -200,6 +202,7 @@ export function AlbumPage({ refId }: { refId: string }) {
 
       {album.release_date && <p className="px-4 pb-2 pt-4 text-xs text-dim">Дата выхода: {new Date(album.release_date).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' })}</p>}
 
+      <MusicProfile kind="album" refId={refId} onCover={setCustomCover}/>
       <PlaylistPicker open={pickerOpen} onClose={() => setPickerOpen(false)} onPick={addToPlaylist} busy={plBusy} defaultName={album.title} />
     </div>
   );

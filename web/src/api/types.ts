@@ -534,6 +534,7 @@ export interface UploadCommitOut {
 // --- playlists --------------------------------------------------------------------------------
 
 export interface PlaylistOut {
+  last_played_at?: string | null;
   id: string;
   name: string;
   song_count: number;
@@ -578,6 +579,7 @@ export interface NdArtistOut {
 export interface NdArtistPageOut {
   artist: NdArtistOut;
   albums: NdAlbumOut[];
+  top_tracks?: NdSongOut[];
 }
 
 export interface NdLikedOut {

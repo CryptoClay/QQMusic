@@ -2,12 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import { api, libraryCoverUrl, withQuery } from '../api/client';
 import type { LibAlbumOut, ReleaseType } from '../api/types';
 import { Icon, type IconName } from '../components/Icon';
+import { PinnedCollections } from '../components/PinnedCollections';
 import { DesktopLibrary } from '../components/LibraryDesktop';
 import { Button, Cover, Empty, ErrorState, Field, IconButton, SectionTitle, Sheet, SkeletonRows } from '../components/ui';
 import { STANDALONE } from '../lib/embedded';
 import { useDesktop } from '../lib/desktop';
 import { useHubEvent } from '../lib/events';
-import { recordTypeLabel, toIntOrNull, tracksWord } from '../lib/format';
+import { recordTypeLabel, toIntOrNull } from '../lib/format';
 import { useAsync, useDebounced } from '../lib/hooks';
 import { Link, navigate } from '../lib/router';
 import { attempt } from '../lib/ui';
@@ -60,6 +61,7 @@ export function LibraryPage({ initialQuery }: { initialQuery: string }) {
       error={res.error}
       retry={() => res.reload()}
       offerImport={offerImport}
+      pinned={!dq && STANDALONE ? <PinnedCollections /> : undefined}
       canMore={canMore}
       moreBusy={more.busy}
       loadMore={loadMore}
@@ -88,12 +90,13 @@ export function LibraryPage({ initialQuery }: { initialQuery: string }) {
       {STANDALONE && !dq && (
         // a browser has no app around it: the Navidrome library a player shows, then the files the Hub keeps
         <>
-          <ul className="mx-4 mb-2 overflow-hidden rounded-xl bg-surface">
+          <ul className="mx-4 mb-2 grid grid-cols-2 gap-1">
             <LibraryLink to="/liked" icon="heart" title="Понравившиеся" />
             <LibraryLink to="/playlists" icon="playlist" title="Плейлисты" />
             <LibraryLink to="/artists" icon="user" title="Исполнители" />
             <LibraryLink to="/lib/albums" icon="disc" title="Все альбомы" />
           </ul>
+          <PinnedCollections />
           <SectionTitle>Мои файлы</SectionTitle>
         </>
       )}
@@ -128,13 +131,14 @@ export function LibraryPage({ initialQuery }: { initialQuery: string }) {
         )
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-x-4 gap-y-5 px-4 pt-1 min-[520px]:grid-cols-3">
+          <div className="grid gap-x-4 gap-y-1 px-4 pt-1 min-[520px]:grid-cols-2">
             {albums.map((a) => (
-              <Link key={a.id} to={`/library/album/${a.id}`} className="min-w-0">
-                <Cover src={a.has_cover ? libraryCoverUrl(a.id, 300) : null} alt={a.title} className="aspect-square w-full" icon="disc" />
-                <div className="mt-2 truncate text-sm font-medium">{a.title}</div>
-                <div className="truncate text-xs text-muted">{[a.album_artist, a.year].filter(Boolean).join(' · ')}</div>
-                <div className="truncate text-xs text-dim">{[recordTypeLabel(a.release_type), tracksWord(a.track_count)].filter(Boolean).join(' · ')}</div>
+              <Link key={a.id} to={`/library/album/${a.id}`} className="flex min-h-14 min-w-0 items-center gap-3 rounded-lg px-1 py-1 hover:bg-fg/5">
+                <Cover src={a.has_cover ? libraryCoverUrl(a.id, 120) : null} alt="" size={44} icon="disc" />
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-semibold">{a.title}</div>
+                  <div className="truncate text-xs text-muted">{[a.album_artist, a.year, recordTypeLabel(a.release_type)].filter(Boolean).join(' · ')}</div>
+                </div>
               </Link>
             ))}
           </div>
@@ -222,11 +226,10 @@ export function ReleaseTypeSelect({ value, onChange }: { value: ReleaseType; onC
 
 function LibraryLink({ to, icon, title }: { to: string; icon: IconName; title: string }) {
   return (
-    <li className="border-b border-line/60 last:border-0">
-      <Link to={to} className="flex min-h-14 items-center gap-4 px-4 py-2 hover:bg-fg/5">
+    <li className="min-w-0">
+      <Link to={to} className="flex min-h-11 items-center gap-2 rounded-lg px-1 text-sm hover:bg-fg/5">
         <Icon name={icon} size={22} className="text-accent" />
         <span className="min-w-0 flex-1">{title}</span>
-        <Icon name="chevron" size={18} className="text-dim" />
       </Link>
     </li>
   );

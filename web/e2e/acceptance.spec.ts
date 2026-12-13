@@ -16,7 +16,7 @@ test('rapid navigation and async library keep geometry and controls intact',asyn
     await page.getByRole('link',{name:'Библиотека',exact:true}).click();
   }
   await expect(page.getByRole('heading',{name:'Библиотека',exact:true,level:1})).toBeVisible();
-  const image=page.getByRole('img',{name:'После полуночи',exact:true});await expect(image).toBeVisible();
+  const image=page.getByRole('link',{name:/После полуночи/}).locator('img');await expect(image).toBeVisible();
   const box=await image.boundingBox();expect(box).not.toBeNull();expect(Math.abs(box!.width-box!.height)).toBeLessThan(1);
   expect(await page.locator('.motion-surface').evaluate(e=>getComputedStyle(e).transform)).toBe('none');expect(errors).toEqual([]);
 });
@@ -415,7 +415,7 @@ test('one track can be saved to multiple playlists and undone', async ({page}, t
   await playlist(page);
   const rows = page.getByRole('button', {name:/^Ещё: /});
   await rows.first().click();
-  await page.getByRole('button', {name:/^Добавить в плейлист/}).click();
+  await page.getByRole('dialog').getByRole('button', {name:/^Добавить в плейлист/}).click();
   const picker = page.getByRole('dialog', {name:'Добавить в плейлисты'});
   const road = picker.getByRole('checkbox', {name:/Для дороги/});
   const evening = picker.getByRole('checkbox', {name:/На вечер/});
@@ -790,4 +790,76 @@ test('the full player shows one retry after a confirmed missing full recording',
   await expect(error).toBeVisible();
   await expect(page.getByRole('button', {name:'Повторить', exact:true})).toHaveCount(1);
   await expect(page.getByRole('button', {name:'Перезапустить загрузку'})).toHaveCount(0);
+});
+
+
+test('touch rows hold for actions and tap for playback', async ({page}, testInfo) => {
+  test.skip(testInfo.project.name !== 'webkit-mobile', 'touch row gestures');
+  await audioProbe(page);
+  await login(page);
+  await page.goto('/#/playlist/2');
+  await expect(page.getByRole('heading', {name:'Ночной маршрут 2', level:1})).toBeVisible();
+  const row = page.getByRole('button', {name:/^Слушать «/}).first();
+  await row.dispatchEvent('pointerdown', {pointerType:'touch', pointerId:41, isPrimary:true, clientX:90, clientY:50});
+  const menu = page.getByRole('dialog');
+  await expect(menu.getByRole('button', {name:'Играть следующим', exact:true})).toBeVisible();
+  await expect(menu.getByRole('button', {name:/^Добавить в плейлист/})).toBeVisible();
+  expect(await audioState(page)).toBeNull();
+  await row.dispatchEvent('pointerup', {pointerType:'touch', pointerId:41, isPrimary:true});
+  await menu.getByRole('button', {name:'Закрыть', exact:true}).last().click();
+  await row.tap();
+  await expect.poll(async () => (await audioState(page))?.paused).toBe(false);
+  await expect.poll(async () => {
+    const response = await page.request.get('/api/playlists', {params:{recent:true}});
+    expect(response.ok()).toBeTruthy();
+    const lists = await response.json() as {id:string; last_played_at?:string}[];
+    return lists.find(p => p.id === '2')?.last_played_at;
+  }).toBeTruthy();
+  await page.goto('/#/playlists');
+  const sorted = page.getByRole('region', {name:/^(Остальные|Ваши плейлисты)$/});
+  await expect(sorted.getByRole('link').first()).toHaveText(/Ночной маршрут 2/);
+});
+
+test('collections restore the filtered list and show recent albums and playlists', async ({page}, testInfo) => {
+  test.skip(testInfo.project.name !== 'chromium', 'desktop collection navigation');
+  await login(page);
+  await playlist(page);
+  const filter = page.getByRole('searchbox', {name:'Поиск по трекам плейлиста'});
+  await filter.fill('далёкие');
+  const row = page.getByRole('button', {name:/^Ещё: /}).nth(36);
+  await row.scrollIntoViewIfNeeded();
+  const top = await page.evaluate(() => window.scrollY);
+  expect(top).toBeGreaterThan(500);
+  await row.click();
+  await page.getByRole('dialog').getByRole('button', {name:/^Перейти к альбому/}).click();
+  await expect(page.getByRole('heading', {name:'После полуночи', exact:true, level:1})).toBeVisible();
+  await expect(page.getByRole('heading', {name:'Диск 2', exact:true})).toBeVisible();
+  await expect(page.getByRole('button', {name:'Слушать', exact:true})).toBeVisible();
+  await page.getByRole('link', {name:'Далёкие берега', exact:true}).first().click();
+  await expect(page.getByRole('region', {name:'Популярные треки', exact:true})).toBeVisible();
+  await expect(page.getByRole('region', {name:'Релизы', exact:true})).toBeVisible();
+  await page.getByRole('button', {name:'Назад', exact:true}).first().click();
+  await page.getByRole('button', {name:'Назад', exact:true}).first().click();
+  await expect(filter).toHaveValue('далёкие');
+  await expect.poll(() => page.evaluate(expected => Math.abs(window.scrollY - expected), top)).toBeLessThan(80);
+
+  await page.goto('/#/playlists');
+  await page.getByRole('searchbox', {name:'Найти плейлист'}).fill('Ночной маршрут 1');
+  const pin = page.getByRole('button', {name:/^(Открепить|Закрепить) «Ночной маршрут 1»$/});
+  if ((await pin.getAttribute('aria-pressed')) !== 'true') await pin.click();
+  await expect(page.getByRole('region', {name:'Закреплённые', exact:true}).getByRole('link', {name:/^Ночной маршрут 1 /})).toBeVisible();
+
+  await page.goto('/#/home');
+  const recent = page.getByRole('region', {name:'Недавно открывали', exact:true});
+  await expect(recent.getByRole('link', {name:'Ночной маршрут 1', exact:true})).toBeVisible();
+  await expect(recent.getByRole('link', {name:'После полуночи', exact:true})).toBeVisible();
+
+  await page.goto('/#/library');
+  await page.getByRole('link', {name:/^После полуночи/}).first().click();
+  await expect(page.getByRole('heading', {name:'После полуночи', exact:true, level:1})).toBeVisible();
+  const firstTrack = page.getByRole('button', {name:/^Слушать «/}).first();
+  await firstTrack.hover();
+  const shortcuts = page.locator('.track-interactive').first().locator('.track-hover-actions');
+  await expect(shortcuts).toHaveCSS('opacity', '1');
+  await expect(shortcuts.getByRole('button', {name:'Добавить в плейлист', exact:true})).toBeVisible();
 });

@@ -350,7 +350,8 @@ export const api = {
   },
 
   // playlists
-  playlists: (signal?: AbortSignal) => request<PlaylistOut[]>('GET', '/api/playlists', { signal }),
+  playlists: (signal?: AbortSignal, recent = false) =>
+    request<PlaylistOut[]>('GET', withQuery('/api/playlists', { recent: recent || undefined }), { signal }),
   createPlaylist: (name: string) => request<PlaylistOut>('POST', '/api/playlists', { json: { name } }),
   addToPlaylist: (id: string, body: PlaylistAddIn) =>
     request<OkOut>('POST', `/api/playlists/${enc(id)}/add`, { json: body }),

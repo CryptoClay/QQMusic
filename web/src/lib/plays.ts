@@ -83,7 +83,7 @@ export function routeContext(): string {
   if (path.startsWith('/album/') || path.startsWith('/library/') || path.startsWith('/lib/album/')) return 'album';
   if (path.startsWith('/artist/') || path.startsWith('/lib/artist/')) return 'artist';
   if (path.startsWith('/search')) return 'search';
-  if (path.startsWith('/playlist')) return 'playlist';
+  if (path.startsWith('/playlist/')) return 'playlist:' + decodeURIComponent(path.slice('/playlist/'.length));
   if (path.startsWith('/liked')) return 'liked';
   if (path.startsWith('/player')) return 'queue';
   return 'other';
@@ -103,7 +103,8 @@ const SCREEN_ORIGINS = new Set(['album', 'artist', 'playlist', 'liked', 'search'
 export function launchOrigin(context: string): LaunchOrigin | null {
   if (context.startsWith('mix:')) return 'mix_page_track';
   if (context.startsWith('wave:')) return 'wave';
-  return SCREEN_ORIGINS.has(context) ? context : null;
+  const screen = context.split(':', 1)[0];
+  return SCREEN_ORIGINS.has(screen) ? screen : null;
 }
 
 /** A new launch of a list of `context`; a wave's is its session (`wave:<id>`). */

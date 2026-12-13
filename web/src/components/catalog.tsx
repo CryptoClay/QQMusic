@@ -8,6 +8,7 @@ import { Link, enc } from '../lib/router';
 import { Icon } from './Icon';
 import { toggleLike } from '../lib/stars';
 import { LikeButton } from './LikeButton';
+import { useTrackPress } from '../lib/trackPress';
 import { TrackMenuButton, type MenuExtra } from './TrackMenu';
 import { Cover, ExplicitBadge, IconButton, OwnedBadge, Spinner, cx } from './ui';
 
@@ -127,6 +128,7 @@ export function TrackRow({
   const waiting = phase === 'resolving' || phase === 'loading';
   const playing = phase === 'playing' || waiting;
   const rowRef = useRef<HTMLDivElement>(null);
+  const { press, menu, setMenu } = useTrackPress(track.ref);
   // on screen: the Hub picks the file in the background, so a tap starts at once
   useEffect(() => (rowRef.current && !track.owned ? watchOnScreen(rowRef.current, track.ref) : undefined), [track.ref, track.owned]);
   const download = async () => {
@@ -136,12 +138,13 @@ export function TrackRow({
   };
   const all = canPlayAll();
   const listenHere = all
-    ? () => playTracks(queue?.includes(track) ? queue : [track], track)
+    ? () => playTracks(queue?.includes(track) ? queue : [track], track, context)
     : () => listen(listenTrack(track), queue?.map(listenTrack), context);
   const songId = track.owned && canPlay() ? track.nd_song_id : null;
   // owned: the app's player; in a browser there is none, so the page plays the library file
   const play = all ? listenHere : songId ? (onPlay ?? (() => playSongs([songId]))) : track.owned && !canPlay() ? listenHere : undefined;
-  const rowPlays = STANDALONE && (!track.owned || (!(link && track.album_ref) && !!play));
+  const rowPlays = !track.owned || (!!play && (STANDALONE || !(link && track.album_ref)));
+  const start = !track.owned ? listenHere : play;
   const playLabel = playing ? `Пауза «${track.title}»` : `Слушать «${track.title}»`;
   const sub = [track.artists?.length ? track.artists.join(', ') : track.artist, showAlbum ? track.album_title : null].filter(Boolean).join(' · ');
   const body = (
@@ -175,34 +178,25 @@ export function TrackRow({
   );
   const rowClass = cx('flex min-w-0 flex-1 items-center gap-3 py-2 text-left', rowPlays && 'cursor-pointer');
   return (
-    <div data-reveal ref={rowRef} className={cx(compact ? 'flex min-h-14 items-center gap-2 rounded-xl pl-3 pr-1' : 'flex min-h-16 items-center gap-3 pl-4 pr-1', current && compact && 'bg-white/[.07]', rowPlays && 'group/track transition-colors hover:bg-fg/5 focus-within:bg-fg/5')}>
-      {!track.owned ? (
-        <button type="button" onClick={listenHere} onPointerDown={() => touchTrack(track.ref)} className={rowClass} aria-label={rowPlays ? playLabel : `Послушать «${track.title}»`}>
-          {body}
-        </button>
+    <div data-reveal ref={rowRef} className={cx('track-interactive', compact ? 'flex min-h-14 items-center gap-2 rounded-xl pl-3 pr-1' : 'flex min-h-16 items-center gap-3 pl-4 pr-1', current && compact && 'bg-white/[.07]', rowPlays && 'group/track transition-colors hover:bg-fg/5 focus-within:bg-fg/5')}>
+      {rowPlays && start ? (
+        <button {...press} type="button" onClick={start} onPointerDown={(event) => {
+          press.onPointerDown(event);
+          if (!track.owned) touchTrack(track.ref);
+        }} className={rowClass} aria-label={playLabel}>{body}</button>
       ) : link && track.album_ref ? (
-        <Link to={`/album/${enc(track.album_ref)}`} className={rowClass}>
-          {body}
-        </Link>
-      ) : play ? (
-        <button type="button" onClick={play} className={rowClass} aria-label={rowPlays ? playLabel : `Слушать «${track.title}»`}>
-          {body}
-        </button>
-      ) : (
-        <div className={rowClass}>{body}</div>
-      )}
+        <Link {...press} to={`/album/${enc(track.album_ref)}`} className={rowClass}>{body}</Link>
+      ) : <div {...press} className={rowClass}>{body}</div>}
       <div className="-ml-2 flex shrink-0 items-center">
         {!compact && <LikeButton songId={track.owned ? track.nd_song_id : null} refId={track.ref} pending={track.star_pending} title={track.title} data={{ ...track }} className="w-10" />}
         {!compact && (track.owned ? (
           // a plain browser: the row itself plays it, a second ▷ would only take the title's room
-          STANDALONE && !(link && track.album_ref) && play ? null : <TrackStatus owned downloading={false} onDownload={download} onPlay={play} />
+          rowPlays ? null : <TrackStatus owned downloading={false} onDownload={download} onPlay={play} />
         ) : (
-          <>
-            <ListenButton track={track} onListen={listenHere} />
-            <TrackStatus owned={dl === 'done'} downloading={track.downloading || dl === 'queued'} onDownload={download} busy={busy} />
-          </>
+          <TrackStatus owned={dl === 'done'} downloading={track.downloading || dl === 'queued'} onDownload={download} busy={busy} />
         ))}
         <TrackMenuButton
+          shortcuts={{ menu, setMenu }}
           track={{
             title: track.title,
             artist: track.artists?.length ? track.artists.join(', ') : track.artist,

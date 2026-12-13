@@ -2,19 +2,20 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, errorMessage, invalidateCache, isAbort, libraryCoverUrl, peekCache, request, withQuery } from '../api/client';
 import type { Candidate, LibTrackOut, ProviderSearchOut, SearchOut, SearchTracksOut, TrackOut } from '../api/types';
 import { ArtistBubble, ReleaseCard, TrackRow, listenTrack } from '../components/catalog';
+import { useTrackPress } from '../lib/trackPress';
 import { TrackMenuButton } from '../components/TrackMenu';
 import { CandidateRow, fileRef } from '../components/candidate';
 import { Icon } from '../components/Icon';
 import { LikeButton } from '../components/LikeButton';
 import { WaveCard } from '../components/Wave';
-import { Button, Empty, ErrorState, IconButton, Notice, SectionTitle, Segmented, SkeletonRows, Spinner, cx } from '../components/ui';
+import { Button, Empty, ErrorState, IconButton, Notice, SectionTitle, Segmented, SkeletonRows, Spinner } from '../components/ui';
 import { startDownload } from '../lib/actions';
 import { useHubEvent } from '../lib/events';
 import { fmtDuration, trackEdition } from '../lib/format';
 import { useAsync, useDebounced, useRememberScrollX, type AsyncState } from '../lib/hooks';
 import { extendQueue, listen, markQueued, useListen } from '../lib/listen';
 import { canPlay, canPlayAll, playList } from '../lib/player';
-import { Link, navigate } from '../lib/router';
+import { Link, navigate, useRouteView } from '../lib/router';
 import { useDesktop } from '../lib/desktop';
 import { DesktopSearchHeader, DesktopSearchEmpty, DesktopSearchResults } from '../components/SearchDesktop';
 import { MixCard } from './Mix';
@@ -297,7 +298,7 @@ function CatalogResults({ q }: { q: string }) {
   const fresh = res.data?.q === q ? res.data.out : peekCache<SearchOut>(withQuery('/api/search', { q }));
   // while a new search loads, the results of the previous one stay on screen
   const [dataQ, data] = fresh ? [q, fresh] : res.data ? [res.data.q, res.data.out] : [q, undefined];
-  const [ownedOnly, setOwnedOnly] = useState(false);
+  const [ownedOnly, setOwnedOnly] = useRouteView<boolean>('catalog-owned:' + q, false);
   const more = useMoreTracks(data?.search_query || dataQ, ownedOnly ? undefined : data);
   const artistsRow = useRememberScrollX(`search:${q}:artists`);
   const albumsRow = useRememberScrollX(`search:${q}:albums`);
@@ -389,9 +390,9 @@ function playLibrary(tracks: LibTrackOut[], track: LibTrackOut) {
 }
 
 function LocalResults({ q }: { q: string }) {
-  const [quality, setQuality] = useState('all');
-  const [available, setAvailable] = useState(false);
-  const [offset, setOffset] = useState(0);
+  const [quality, setQuality] = useRouteView<string>('library-quality:' + q, 'all');
+  const [available, setAvailable] = useRouteView<boolean>('library-available:' + q, false);
+  const [offset, setOffset] = useRouteView<number>('library-offset:' + q, 0);
   type LocalTrack = LibTrackOut & { available: boolean };
   const res = useAsync(s => request<{ tracks: LocalTrack[]; total: number; next_offset: number | null }>('GET',
     withQuery('/api/search/library', { q, quality, available, offset, limit: 30 }), { signal: s }), [q, quality, available, offset]);
@@ -412,6 +413,7 @@ function LocalResults({ q }: { q: string }) {
 }
 
 function LibraryTrackRow({ t, onPlay }: { t: LibTrackOut; onPlay?: () => void }) {
+  const { press, menu, setMenu } = useTrackPress('library:' + t.id);
   const edition = trackEdition(t.title);
   const inner = (
     <>
@@ -426,19 +428,20 @@ function LibraryTrackRow({ t, onPlay }: { t: LibTrackOut; onPlay?: () => void })
       <span className="shrink-0 text-xs tabular-nums text-dim">{fmtDuration(t.duration_s)}</span>
     </>
   );
-  const row = t.album_id ? (
-    <Link to={`/library/album/${t.album_id}`} className="flex min-h-16 min-w-0 flex-1 items-center gap-3 py-2 pl-4 hover:bg-fg/5">
-      {inner}
-    </Link>
-  ) : (
-    <div className="flex min-h-16 min-w-0 flex-1 items-center gap-3 py-2 pl-4">{inner}</div>
-  );
+  const rowClass = 'flex min-h-14 min-w-0 flex-1 items-center gap-3 py-2 pl-4 text-left hover:bg-fg/5';
+  const row = onPlay ? (
+    <button {...press} type="button" className={rowClass} onClick={onPlay} aria-label={`Слушать «${t.title}»`}>{inner}</button>
+  ) : t.album_id ? (
+    <Link {...press} to={`/library/album/${t.album_id}`} className={rowClass}>{inner}</Link>
+  ) : <div {...press} className={rowClass}>{inner}</div>;
   return (
-    <div data-reveal className="flex items-center pr-1">
+    <div data-reveal className="track-interactive flex items-center pr-1">
       {row}
-      {t.nd_song_id && <TrackMenuButton track={{ title: t.title, artist: t.artist, nd_song_id: t.nd_song_id }} />}
-      <LikeButton songId={t.nd_song_id} title={t.title} className={cx('w-10', !onPlay && 'mr-1')} />
-      {onPlay && <IconButton icon="play" label={`Слушать «${t.title}»`} onClick={onPlay} className="!text-accent" />}
+      <LikeButton songId={t.nd_song_id} title={t.title} className="w-10" />
+      {t.nd_song_id && <TrackMenuButton shortcuts={{ menu, setMenu }}
+        extra={t.album_id ? [{ icon: 'disc', label: 'Перейти к альбому', onClick: () => navigate('/library/album/' + t.album_id) }] : undefined}
+        track={{ title: t.title, artist: t.artist, nd_song_id: t.nd_song_id,
+          ref: 'nd:' + t.nd_song_id, listen: { ref: 'nd:' + t.nd_song_id, title: t.title, artist: t.artist, duration_s: t.duration_s } }} />}
     </div>
   );
 }
@@ -449,7 +452,7 @@ function ProviderResults({ q }: { q: string }) {
   return (
     <div className="pb-4">
       <p className="px-4 pt-1 text-xs text-muted">Сырые файлы из hitmoz, hitmos.fm и YouTube. Выберите конкретный файл, если автоматический выбор не подходит; ▷ — послушать его до скачивания.</p>
-      <FileResults res={res} skeleton={6} empty={<Empty icon="search" title="Файлы не найдены" />} />
+      <FileResults filterKey={'files-version:' + q} res={res} skeleton={6} empty={<Empty icon="search" title="Файлы не найдены" />} />
     </div>
   );
 }
@@ -462,14 +465,14 @@ function ReuploadResults({ q }: { q: string }) {
       <p className="px-4 pt-1 text-xs text-muted">
         Перезаливы из YouTube и SoundCloud могут содержать разные версии. «Оригинал» означает ручное подтверждение конкретного файла; непроверенные записи помечены отдельно. Перед скачиванием их можно послушать.
       </p>
-      <FileResults res={res} skeleton={4} empty={<Empty icon="search" title="Перезаливов не нашлось" />} />
+      <FileResults filterKey={'reuploads-version:' + q} res={res} skeleton={4} empty={<Empty icon="search" title="Перезаливов не нашлось" />} />
     </div>
   );
 }
 
-function FileResults({ res, skeleton, empty }: { res: AsyncState<ProviderSearchOut>; skeleton: number; empty: ReactNode }) {
+function FileResults({ res, skeleton, empty, filterKey }: { res: AsyncState<ProviderSearchOut>; skeleton: number; empty: ReactNode; filterKey: string }) {
   const [queued, setQueued] = useState<Record<string, 'busy' | 'done'>>({});
-  const [versionFilter,setVersionFilter] = useState('all');
+  const [versionFilter,setVersionFilter] = useRouteView<string>(filterKey, 'all');
 
   const download = async (c: Candidate) => {
     const key = `${c.provider}:${c.provider_id}`;

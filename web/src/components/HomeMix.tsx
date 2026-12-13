@@ -35,18 +35,19 @@ export function HomeMix() {
   if (!today) return null;
   if (today.mix)
     return (
-      <Link to={`/mix/${today.mix.id}`} className={`${card} transition hover:bg-white/[.05]`}>
+      <Link to={`/mix/${today.mix.id}`}
+        className="group relative isolate flex min-h-24 items-center gap-3 overflow-hidden rounded-xl border-y border-line/60 px-3 py-3 hover:bg-fg/5 sm:px-5">
         <AmbientArt variant="mix" />
-        <h3 className="text-xl font-bold">Микс дня</h3>
-        <p className="mt-2 line-clamp-2 text-sm text-[#c7c0d5]">{today.mix.description || today.mix.title}</p>
-        <span className="mt-2 text-xs text-[#aaa0ba]">
-          {today.mix.ready < today.mix.total
-            ? `Готово ${today.mix.ready} из ${today.mix.total}`
-            : `${today.mix.total} треков`}
+        <span className="grid size-10 shrink-0 place-items-center rounded-full bg-white/10 group-hover:bg-white/20">
+          <Icon name="play" size={16} filled />
         </span>
-        <span className="mt-4 inline-flex items-center gap-2 rounded-full bg-[#f0efeb] px-4 py-2 text-sm font-semibold text-[#211b18]">
-          <Icon name="play" size={15} /> Открыть микс
-        </span>
+        <div className="min-w-0 flex-1">
+          <h3 className="text-base font-bold">Микс дня</h3>
+          <p className="mt-0.5 line-clamp-2 text-sm text-muted">{today.mix.description || today.mix.title}</p>
+          {today.mix.ready < today.mix.total &&
+            <span className="block text-xs text-muted">Готово {today.mix.ready} из {today.mix.total}</span>}
+        </div>
+        <Icon name="chevron" size={18} className="shrink-0 text-muted" />
       </Link>
     );
   if (today.building)

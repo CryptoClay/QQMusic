@@ -298,11 +298,11 @@ function PrivateApp({ route, token, routeRedirecting }: { route: Route; token?: 
       <NetworkStatus />
       {desktopShell ? (
         <DesktopShell me={me} active={resolved?.tab ?? null}>
-          <main id="desktop-main" tabIndex={-1} className={cx('mx-auto min-h-dvh w-full px-4 pb-8', wide ? 'max-w-[1480px]' : 'max-w-[1280px]')}><MotionSurface page={route.path}>{token && <SharedPlayback key={queueKey} token={token} />}{resolved?.node}</MotionSurface><PlayerSpacer /></main>
+          <main id="desktop-main" tabIndex={-1} className={cx('mx-auto min-h-dvh w-full px-4 pb-8', wide ? 'max-w-[1480px]' : 'max-w-[1280px]')}><MotionSurface page={route.path} route={route.full}>{token && <SharedPlayback key={queueKey} token={token} />}{resolved?.node}</MotionSurface><PlayerSpacer /></main>
         </DesktopShell>
       ) : (
         <main className={cx('mx-auto min-h-dvh', fullPlayer ? 'max-w-none' : wide ? 'max-w-6xl' : 'max-w-2xl', !fullPlayer && 'pb-[calc(var(--tabbar-h)+16px+env(safe-area-inset-bottom))]')}>
-          <MotionSurface page={route.path}>{token && <SharedPlayback key={queueKey} token={token} />}{resolved?.node}</MotionSurface>
+          <MotionSurface page={route.path} route={route.full}>{token && <SharedPlayback key={queueKey} token={token} />}{resolved?.node}</MotionSurface>
           {!fullPlayer && <PlayerSpacer />}
         </main>
       )}

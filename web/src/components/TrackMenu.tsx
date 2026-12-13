@@ -41,20 +41,43 @@ export interface MenuExtra {
  * «по исполнителю» (MIXES.md 7) where the wave can play, and «Не нравится» for the track and for its artist
  * (MIXES.md 3.2) — it keeps them out of mixes and «Моя волна»; set again, it is taken off. A track disliked while
  * the page's player plays it is skipped. */
-export function TrackMenuButton({ track, extra, className, inPlayer }: { track: MenuTrack; extra?: MenuExtra[]; className?: string; inPlayer?: boolean }) {
-  const [open, setOpen] = useState(false);
+type TrackMenuView = 'actions' | 'playlist';
+
+export function TrackMenuButton({ track, extra, className, inPlayer, shortcuts }: {
+  track: MenuTrack; extra?: MenuExtra[]; className?: string; inPlayer?: boolean;
+  shortcuts?: { menu?: TrackMenuView; setMenu: (view?: TrackMenuView) => void };
+}) {
+  const [local, setLocal] = useState<TrackMenuView>();
+  const menu = shortcuts ? shortcuts.menu : local;
+  const setMenu = shortcuts ? shortcuts.setMenu : setLocal;
+  const current = useListen((state) => !!track.ref && state.track?.ref === track.ref);
+  const queuedTrack = track.listen;
+  const playlist = playlistRef(track);
   return (
     <>
-      <IconButton icon="more" label={`Ещё: «${track.title}»`} onClick={() => setOpen(true)} className={cx('text-muted hover:text-fg', className)} />
-      {open && createPortal(<TrackMenu track={track} extra={extra} inPlayer={inPlayer} onClose={() => setOpen(false)} />, document.body)}
+      {shortcuts && <span className="track-hover-actions">
+        {queuedTrack && !canPlayAll() && !current && <IconButton icon="queue" label="Играть следующим"
+          size={18} onClick={() => playNext([queuedTrack])} />}
+        {playlist && <IconButton icon="playlist" label="Добавить в плейлист" size={18} onClick={() => setMenu('playlist')} />}
+      </span>}
+      <IconButton icon="more" label={`Ещё: «${track.title}»`} onClick={() => setMenu('actions')} className={cx('text-muted hover:text-fg', className)} />
+      {menu && createPortal(<TrackMenu track={track} extra={extra} inPlayer={inPlayer}
+        startInPlaylist={menu === 'playlist'} onClose={() => setMenu(undefined)} />, document.body)}
     </>
   );
 }
 
 /** `inPlayer`: opened from a player (the mini player, `/player` and its queue): a wave started here is the player's. */
-function TrackMenu({ track, extra, inPlayer, onClose }: { track: MenuTrack; extra?: MenuExtra[]; inPlayer?: boolean; onClose: () => void }) {
+function playlistRef(track: MenuTrack) {
+  const ref = track.nd_song_id ? 'nd:' + track.nd_song_id : track.ref;
+  return ref && /^(nd|dz|file):/.test(ref) ? ref : null;
+}
+
+function TrackMenu({ track, extra, inPlayer, startInPlaylist, onClose }: {
+  track: MenuTrack; extra?: MenuExtra[]; inPlayer?: boolean; startInPlaylist: boolean; onClose: () => void;
+}) {
   const [communityPicking,setCommunityPicking]=useState(false);
-  const [picking, setPicking] = useState(false);
+  const [picking, setPicking] = useState(startInPlaylist);
   const [sharing, setSharing] = useState(false);
   const [linkToCopy, setLinkToCopy] = useState<string>();
   const trackWave = trackSeed(track);
@@ -124,13 +147,18 @@ function TrackMenu({ track, extra, inPlayer, onClose }: { track: MenuTrack; extr
     </Sheet>
   );
   if(communityPicking&&communityRef)return <CommunityPicker song={{ref:communityRef,title:track.title,artist:track.artist,duration_s:track.listen?.duration_s}} onClose={onClose}/>;
-  const playlistRef = track.nd_song_id ? 'nd:' + track.nd_song_id : track.ref;
-  const canSave = !!playlistRef && /^(nd|dz|file):/.test(playlistRef);
-  if (picking && playlistRef) return <TrackPlaylistPicker trackRef={playlistRef} onClose={onClose} />;
+  const playlist = playlistRef(track);
+  if (picking && playlist) return <TrackPlaylistPicker trackRef={playlist} onClose={onClose} />;
 
   return (
     <Sheet open onClose={onClose} title={`${track.artist} — ${track.title}`}>
       <div className="-mx-4 -my-3 flex flex-col py-1">
+        {queueable && <MenuItem icon="queue" label="Играть следующим" onClick={() => {
+          onClose();
+          playNext([track.listen as ListenTrack]);
+        }} />}
+        {playlist && <MenuItem icon="playlist" label="Добавить в плейлист"
+          hint={track.nd_song_id ? undefined : 'Трек скачается в библиотеку'} onClick={() => setPicking(true)} />}
         {(track.ref || track.nd_song_id) && <MenuItem icon="note" label="Текст, версия и заметки" onClick={()=>go(`/track/${enc(track.ref??`nd:${track.nd_song_id}`)}?title=${enc(track.title)}&artist=${enc(track.artist)}`)}/>}
         {canWave() && trackWave && (
           <MenuItem
@@ -149,14 +177,6 @@ function TrackMenu({ track, extra, inPlayer, onClose }: { track: MenuTrack; extr
         {queueable && (
           <>
             <MenuItem
-              icon="queue"
-              label="Играть следующим"
-              onClick={() => {
-                onClose();
-                playNext([track.listen as ListenTrack]);
-              }}
-            />
-            <MenuItem
               icon="plus"
               label="Добавить в очередь"
               hint={hasQueue ? undefined : 'Сейчас ничего не играет — начнёт играть'}
@@ -166,14 +186,6 @@ function TrackMenu({ track, extra, inPlayer, onClose }: { track: MenuTrack; extr
               }}
             />
           </>
-        )}
-        {canSave && (
-          <MenuItem
-            icon="playlist"
-            label="Добавить в плейлист"
-            hint={track.nd_song_id ? undefined : 'Трек скачается в библиотеку'}
-            onClick={() => setPicking(true)}
-          />
         )}
         {communityRef&&/^(nd|dz|hm|mb):/.test(communityRef)&&<MenuItem icon="playlist" label="В совместный плейлист" onClick={()=>setCommunityPicking(true)}/>}
         {canLink && <MenuItem icon="external" label={sharing ? 'Готовим ссылку…' : 'Поделиться треком'} onClick={() => void share()} />}

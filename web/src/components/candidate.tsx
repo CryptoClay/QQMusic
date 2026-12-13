@@ -6,6 +6,7 @@ import { canPlayAll, playHubItems, type HubItem } from '../lib/player';
 import { ListenButton } from './catalog';
 import { Icon } from './Icon';
 import { LikeButton } from './LikeButton';
+import { useTrackPress } from '../lib/trackPress';
 import { TrackMenuButton } from './TrackMenu';
 import { Cover, ExplicitBadge, cx } from './ui';
 
@@ -45,6 +46,7 @@ function censorship(c: Candidate): { text: string; tone: 'good' | 'bad' } | null
 export function CandidateRow({ c, action, queue }: { c: Candidate; action?: ReactNode; queue?: readonly Candidate[] }) {
   const ref = fileRef(c);
   const listenable = !!queue;
+  const { press, menu, setMenu } = useTrackPress(ref);
   const rowRef = useRef<HTMLDivElement>(null);
   const current = useListen((s) => listenable && s.track?.ref === ref);
   useEffect(() => (rowRef.current && listenable ? watchOnScreen(rowRef.current, ref) : undefined), [ref, listenable]);
@@ -58,15 +60,20 @@ export function CandidateRow({ c, action, queue }: { c: Candidate; action?: Reac
     fmtDuration(c.duration_s) || null,
     c.upload_date ? `загружен ${fmtDate(c.upload_date)}` : null,
   ].filter(Boolean);
+  const name = <>
+    <span className="flex items-center gap-1.5">
+      {c.explicit && <ExplicitBadge />}
+      <span className={cx('truncate text-[15px]', current && 'text-accent')}>{c.title}</span>
+    </span>
+    <span className="block truncate text-[13px] text-muted">{[c.artist, c.album, c.year].filter(Boolean).join(' · ')}</span>
+  </>;
   return (
-    <div ref={rowRef} className={cx('flex gap-3 py-3 pl-4', listenable ? 'pr-1' : 'pr-4')}>
+    <div ref={rowRef} className={cx('track-interactive flex gap-3 py-3 pl-4', listenable ? 'pr-1' : 'pr-4')}>
       <Cover src={c.cover_url} size={52} />
       <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-1.5">
-          {c.explicit && <ExplicitBadge />}
-          <span className={cx('truncate text-[15px]', current && 'text-accent')}>{c.title}</span>
-        </div>
-        <div className="truncate text-[13px] text-muted">{[c.artist, c.album, c.year].filter(Boolean).join(' · ')}</div>
+        {queue ? <button {...press} type="button" className="track-press w-full min-w-0 py-0.5 text-left"
+          onPointerDown={(event) => { press.onPointerDown(event); touchTrack(ref); }}
+          onClick={() => listenFiles(queue, c)} aria-label={`Слушать «${c.title}»`}>{name}</button> : name}
         {version && version !== c.title && <div className="truncate text-xs text-dim">{version}</div>}
         <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
           <span className="rounded bg-fg/8 px-1.5 py-0.5 font-medium text-fg">{providerLabel(c.provider)}</span>
@@ -94,7 +101,7 @@ export function CandidateRow({ c, action, queue }: { c: Candidate; action?: Reac
           <span onPointerDown={() => touchTrack(ref)}>
             <ListenButton track={{ ref, title: c.title }} onListen={() => listenFiles(queue, c)} />
           </span>
-          <TrackMenuButton track={{ ...fileTrack(c), listen: fileTrack(c) }} className="w-8" />
+          <TrackMenuButton shortcuts={{ menu, setMenu }} track={{ ...fileTrack(c), listen: fileTrack(c) }} className="w-8" />
         </div>
       )}
     </div>

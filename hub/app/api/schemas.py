@@ -503,6 +503,7 @@ class UploadCommitOut(BaseModel):
 
 
 class PlaylistOut(BaseModel):
+    last_played_at: datetime | None = None
     id: str
     name: str
     song_count: int = 0
@@ -554,6 +555,7 @@ class NdArtistOut(BaseModel):
 class NdArtistPageOut(BaseModel):
     artist: NdArtistOut
     albums: list[NdAlbumOut] = []
+    top_tracks: list[NdSongOut] = []
 
 
 class NdLikedOut(BaseModel):

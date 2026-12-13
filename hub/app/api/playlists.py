@@ -17,7 +17,7 @@ from app.auth import current_user, user_navidrome
 from app.db import get_session, session_scope
 from app.jobs.downloads import item_ref
 from app.jobs.queue import enqueue, handler, notify
-from app.models import DownloadBatch, DownloadItem, Job, PendingPlaylistAdd, Track, User
+from app.models import DownloadBatch, DownloadItem, Job, PendingPlaylistAdd, PlayEvent, Track, User
 from app.security import decrypt, encrypt
 
 router = APIRouter(prefix="/api/playlists", tags=["playlists"])
@@ -29,14 +29,18 @@ def pl_out(p: dict) -> PlaylistOut:
 
 
 @router.get("", response_model=list[PlaylistOut])
-async def list_playlists(user: User = Depends(current_user)):
-    nd = user_navidrome(user)
-    try:
-        pls = await nd.get_playlists()
-    finally:
-        await nd.aclose()
-    # getPlaylists also returns other users' public playlists: show only own ones
-    return [pl_out(p) for p in owned_playlists(pls, user)]
+async def list_playlists(recent: bool = False, user: User = Depends(current_user),
+                         s: AsyncSession = Depends(get_session, scope="function")):
+    playlists = owned_playlists(await nd_call(user, lambda nd: nd.get_playlists()), user)
+    result = [pl_out(p) for p in playlists]
+    if recent and result:
+        rows = await s.execute(select(PlayEvent.context, func.max(PlayEvent.ts)).where(
+            PlayEvent.user_id == user.id, PlayEvent.kind == "start", PlayEvent.context.like("playlist:%"),
+        ).group_by(PlayEvent.context))
+        played = dict(rows.tuples().all())
+        for playlist in result:
+            playlist.last_played_at = played.get(f"playlist:{playlist.id}")
+    return result
 
 
 @router.post("", response_model=PlaylistOut)

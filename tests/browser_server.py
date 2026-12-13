@@ -225,6 +225,11 @@ async def lifespan(application):
                         "title": title,
                         "artist": "Далёкие берега",
                         "album": a.title,
+                        "albumId": "album1",
+                        "artistId": "artist1",
+                        "track": i if i < 3 else 1,
+                        "discNumber": 1 if i < 3 else 2,
+                        "playCount": i,
                         "duration": 200,
                         "path": t.path,
                     }
@@ -396,6 +401,15 @@ def nd(request):
                 }
             ]
         }
+    elif ep in {"getAlbum", "getArtist"}:
+        album = {"id": "album1", "name": "После полуночи", "artist": "Далёкие берега",
+                 "artistId": "artist1", "coverArt": "album1", "songCount": len(songs),
+                 "year": 2026, "song": songs}
+        if ep == "getAlbum" and p.get("id") == "album1":
+            body["album"] = album
+        elif ep == "getArtist" and p.get("id") == "artist1":
+            body["artist"] = {"id": "artist1", "name": "Далёкие берега", "albumCount": 1,
+                              "coverArt": "album1", "album": [album]}
     elif ep == "getCoverArt":
         return httpx.Response(
             200,

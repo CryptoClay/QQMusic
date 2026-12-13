@@ -1,10 +1,11 @@
 import { useState } from 'react';
+import { CollectionHeading } from '../components/CollectionHeading';
 import { MusicProfile } from '../components/MusicProfile';
 import { api } from '../api/client';
 import type { AlbumOut } from '../api/types';
 import { ReleaseCard, TrackRow } from '../components/catalog';
 import { LikeButton } from '../components/LikeButton';
-import { Button, Cover, ErrorState, IconButton, Loading, SectionTitle } from '../components/ui';
+import { Button, ErrorState, IconButton, Loading, SectionTitle } from '../components/ui';
 import { startDownload } from '../lib/actions';
 import { useAsync } from '../lib/hooks';
 import { playList } from '../lib/player';
@@ -81,23 +82,17 @@ export function ArtistPage({ refId }: { refId: string }) {
           <div className="absolute inset-0 bg-gradient-to-b from-transparent via-bg/60 to-bg" />
         </div>
         <TopBar overlay />
-        <div className="relative flex flex-col items-center px-4 pb-4 pt-2 text-center">
-          <Cover src={customCover || artist.picture_url} size={176} round icon="user" alt={artist.name} className="shadow-2xl" />
-          <h1 className="mt-4 text-3xl font-extrabold leading-tight">{artist.name}</h1>
-          <LikeButton targetType="artist" refId={artist.ref} title={artist.name} size={24} data={{ name: artist.name }} />
-          <p className="mt-1 text-sm text-muted">
+        <CollectionHeading title={artist.name} cover={customCover || artist.picture_url} portrait details={<span>
             {[artist.nb_fans ? `${artist.nb_fans.toLocaleString('ru-RU')} ${plural(artist.nb_fans, ['поклонник', 'поклонника', 'поклонников'])}` : null, `${albums.length + singles.length + compilations.length} релизов`]
               .filter(Boolean)
               .join(' · ')}
-          </p>
-          {canWave() && <Button icon="wave" className="mt-4" busy={wave.starting === seedKey({ artist_ref: artist.ref })} onClick={() => void startWave({ artist_ref: artist.ref }, 'artist_page')}>Волна по исполнителю</Button>}
-          <Button variant="primary" icon="download" className="mt-4" busy={allBusy} onClick={downloadAll}>
-            Скачать всю дискографию
-          </Button>
-        </div>
+          </span>} actions={<>
+          {canWave() && <Button variant="primary" icon="wave" busy={wave.starting === seedKey({ artist_ref: artist.ref })} onClick={() => void startWave({ artist_ref: artist.ref }, 'artist_page')}>Волна по исполнителю</Button>}
+          <LikeButton targetType="artist" refId={artist.ref} title={artist.name} size={24} data={{ name: artist.name }} />
+          <Button small icon="download" busy={allBusy} onClick={downloadAll}>Скачать дискографию</Button>
+        </>} />
       </div>
 
-      <MusicProfile kind="artist" refId={refId} onCover={setCustomCover}/>
       {top_tracks.length > 0 && (
         <section aria-label="Популярные треки">
           <SectionTitle>Популярные треки</SectionTitle>
@@ -120,7 +115,7 @@ export function ArtistPage({ refId }: { refId: string }) {
             <SectionTitle>
               {title} <span className="text-base font-normal text-dim">{list.length}</span>
             </SectionTitle>
-            <div className="grid grid-cols-2 gap-x-4 gap-y-5 px-4 min-[520px]:grid-cols-3">
+            <div className="collection-strip">
               {list.map((a) => (
                 <ReleaseCard key={a.ref} album={a} onDownload={() => downloadRelease(a)} busy={busyRef === a.ref} />
               ))}
@@ -128,6 +123,7 @@ export function ArtistPage({ refId }: { refId: string }) {
           </section>
         ) : null,
       )}
+      <MusicProfile kind="artist" refId={refId} onCover={setCustomCover}/>
     </div>
   );
 }

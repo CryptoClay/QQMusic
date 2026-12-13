@@ -4,6 +4,7 @@
 @import './profile-pages.css';
 @import './player-page.css';
 @import './liked-page.css';
+@import './collection.css';
 
 @theme {
   --color-bg: #0b0b0b;

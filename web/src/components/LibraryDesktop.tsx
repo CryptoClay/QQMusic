@@ -15,6 +15,7 @@ type Props = {
   error?: string;
   retry: () => void;
   offerImport: boolean;
+  pinned?: ReactNode;
   canMore: boolean;
   moreBusy: boolean;
   loadMore: () => void;
@@ -23,7 +24,7 @@ type Props = {
 };
 
 /** The desktop browser gets a compact collection view; app and touch layouts remain in LibraryPage. */
-export function DesktopLibrary({ query, onQuery, searching, albums, loading, error, retry, offerImport, canMore, moreBusy, loadMore, onCreate, createSheet }: Props) {
+export function DesktopLibrary({ query, onQuery, searching, albums, loading, error, retry, offerImport, pinned, canMore, moreBusy, loadMore, onCreate, createSheet }: Props) {
   return (
     <div className="px-6 pb-8 pt-7 xl:px-8">
       <header className="flex flex-wrap items-start justify-between gap-5">
@@ -44,7 +45,8 @@ export function DesktopLibrary({ query, onQuery, searching, albums, loading, err
         </div>
       </header>
 
-      <section aria-labelledby="library-files" className="mt-10">
+      {pinned && <div className="-mx-4 pt-4">{pinned}</div>}
+      <section aria-labelledby="library-files" className="mt-6">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <h2 id="library-files" className="text-xl font-bold">Мои файлы</h2>
