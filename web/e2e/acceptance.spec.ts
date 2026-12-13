@@ -1015,7 +1015,16 @@ test('release wave applies the mode to the next song and saves the whole queue',
   await expect.poll(async () => (await audioState(page))?.time ?? 0).toBeGreaterThan(0.5);
   const next = page.waitForResponse(response => response.url().endsWith('/api/wave/acceptance-wave/next')
     && response.request().postDataJSON().mode === 'discover');
-  await page.getByRole('combobox', {name:'Режим волны'}).selectOption('discover');
+  await expect(page.getByRole('region', {name:'Твоя частота'}).locator('select')).toHaveCount(0);
+  await page.getByTitle('Открыть плеер', {exact:true}).click();
+  await expect(page).toHaveURL(/#\/player/);
+  await expect(page.getByRole('combobox', {name:'Режим волны'})).toHaveCount(0);
+  await page.getByRole('region', {name:'Сейчас играет', exact:true}).getByRole('button', {name:'Ещё: «Начало волны»', exact:true}).click();
+  await page.getByRole('button', {name:'Режим волны', exact:true}).click();
+  const modes = page.getByRole('dialog', {name:'Режим волны'});
+  await expect(modes.getByRole('button', {name:'Обычная'})).toHaveAttribute('aria-pressed', 'true');
+  await modes.getByRole('button', {name:'Больше нового'}).click();
+  await expect(modes).toBeHidden();
   expect((await next).ok()).toBeTruthy();
   const audio = await audioState(page);
   expect(audio?.paused).toBe(false);

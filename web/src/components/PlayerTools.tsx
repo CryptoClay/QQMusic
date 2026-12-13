@@ -9,6 +9,7 @@ import { cancelSleep, scheduleSleep, useSleep } from '../lib/sleep';
 import { openPlayerTool, usePlayerTool } from '../lib/playerTools';
 import { setAudioQuality, supportsLightAudio, useAudioQuality, type AudioQuality } from '../lib/streamQuality';
 import { Icon } from './Icon';
+import { WaveModeOptions } from './WaveMode';
 import { attempt } from '../lib/ui';
 import { Button, Empty, ErrorState, Field, IconButton, Notice, Sheet, cx } from './ui';
 import type { Song } from '../lib/community';
@@ -55,6 +56,9 @@ export function PlayerToolSheets() {
       </Sheet>
       <Sheet open={tool === 'quality'} onClose={() => openPlayerTool(null)} title="Качество звука">
         {tool === 'quality' && <AudioQualityOptions />}
+      </Sheet>
+      <Sheet open={tool === 'wave'} onClose={() => openPlayerTool(null)} title="Режим волны">
+        {tool === 'wave' && <WaveModeOptions onSelect={() => openPlayerTool(null)} />}
       </Sheet>
       <Sheet open={tool === 'devices'} onClose={() => openPlayerTool(null)} title="Где слушаем?">
         {tool === 'devices' && <DeviceControls />}

@@ -1,4 +1,3 @@
-import { WaveMode } from '../components/WaveMode';
 import { DeviceButton, SleepButton } from '../components/PlayerTools';
 import { openPlayerTool } from '../lib/playerTools';
 import { useEffect, useRef, useState } from 'react';
@@ -245,6 +244,7 @@ export function PlayerPage() {
               track={{ ...track, nd_song_id: ndSongId }}
               inPlayer
               extra={[
+                ...(context.startsWith('wave:') ? [{ icon: 'wave' as const, label: 'Режим волны', onClick: () => openPlayerTool('wave') }] : []),
                 ...(!desktop && !context.startsWith('wave:') ? [{ icon: 'shuffle' as const, label: 'Режим перемешивания', onClick: cycleShuffle }] : []),
                 { icon: 'sliders', label: 'Музыка и звук', onClick: () => navigate('/music-settings') },
                 { icon: 'timer', label: 'Таймер сна', onClick: () => openPlayerTool('sleep') },
@@ -288,7 +288,6 @@ export function PlayerPage() {
                 </div>
               )}
               <footer className="player-footer">
-                {context.startsWith('wave:') && <div className="flex justify-center py-1"><WaveMode /></div>}
                 <div className="player-views" role="group" aria-label="Дополнительные кнопки плеера">
                   <RepeatButton large />
                   <IconButton icon="sliders" size={21} label="Качество звука" onClick={() => openPlayerTool('quality')} />
