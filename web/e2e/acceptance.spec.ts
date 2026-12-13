@@ -730,23 +730,8 @@ test('sharing a library track copies a guest link without navigating away', asyn
   }
 });
 
-test('a catalog track link opens the selected recording after sign-in', async ({page, browser}, testInfo) => {
-  await page.addInitScript(() => {
-    document.execCommand = command => {
-      if (command !== 'copy') return false;
-      (window as any).__copiedTrackLink = (document.activeElement as HTMLTextAreaElement).value;
-      return true;
-    };
-  });
-  await page.setExtraHTTPHeaders({'x-qqmusic-fixture':'large-favorites','x-qqmusic-filter-fixture':'1'});
-  await login(page);
-  await page.goto('/#/liked');
-  await page.getByRole('searchbox', {name:'Найти среди понравившихся'}).fill('1458');
-  await page.getByRole('button', {name:'Ещё: «Избранное №1458»', exact:true}).click();
-  await page.getByRole('button', {name:'Поделиться треком', exact:true}).click();
-  await expect(page.getByText('Ссылка скопирована', {exact:true})).toBeVisible();
-  const link = await page.evaluate(() => (window as any).__copiedTrackLink as string);
-  expect(link).toContain('/#/home?track=dz%3A1458');
+test('a catalog track link opens the selected recording after sign-in', async ({browser, page}, testInfo) => {
+  const link = '/#/home?track=dz%3A1458&title=' + encodeURIComponent('Избранное №1458');
   const context = await browser.newContext({baseURL: testInfo.project.use.baseURL, viewport: page.viewportSize()});
   try {
     const shared = await context.newPage();
@@ -890,7 +875,7 @@ test('collections restore the filtered list and show recent albums and playlists
 });
 
 
-test('catalog share allows its official preview as a guest and can be revoked', async ({page, browser}, testInfo) => {
+test('catalog share plays the full recording as a guest and can be revoked', async ({page, browser}, testInfo) => {
   test.skip(testInfo.project.name !== 'chromium', 'guest catalog API coverage');
   await login(page);
   const result = await page.request.post('/api/community/shares', {data:{kind:'track', id:'dz:995533000'}});
@@ -900,24 +885,39 @@ test('catalog share allows its official preview as a guest and can be revoked', 
   const guest = await browser.newContext({baseURL: testInfo.project.use.baseURL, viewport: page.viewportSize()});
   try {
     const metadata = await guest.request.get('/api/public/' + token);
-    expect(await metadata.json()).toMatchObject({tracks:[{uid:'preview', duration_s:30, preview:true}]});
-    const range = await guest.request.get('/api/public/' + token + '/audio/preview', {headers:{Range:'bytes=0-31'}});
+    expect(await metadata.json()).toMatchObject({tracks:[{uid:'catalog', duration_s:200}]});
+    const range = await guest.request.get('/api/public/' + token + '/audio/catalog', {headers:{Range:'bytes=0-31'}});
     expect(range.status()).toBe(206);
+    expect(range.headers()['x-qqmusic-listen-kind']).toBe('full');
     expect((await range.body()).length).toBe(32);
+    const hitmoz = await page.request.post('/api/community/shares', {data:{kind:'track', id:'hm:995533000'}});
+    expect(hitmoz.ok()).toBeTruthy();
+    const hitmozToken = (await hitmoz.json()).preview_url.split('/').pop();
+    const hitmozRange = await guest.request.get('/api/public/' + hitmozToken + '/audio/catalog', {headers:{Range:'bytes=0-31'}});
+    expect(hitmozRange.status()).toBe(206);
+    expect(hitmozRange.headers()['x-qqmusic-listen-kind']).toBe('full');
     expect((await guest.request.get('/api/listen/preview?ref=dz%3A995533000')).status()).toBe(401);
     expect((await guest.request.get('/api/public/' + token + '/audio/other')).status()).toBe(404);
     const shared = await guest.newPage();
     await audioProbe(shared);
     await shared.goto(preview_url);
     const player = shared.getByRole('region', {name:'Прослушивание'});
-    await expect(player.getByText('Гостевое превью', {exact:true})).toBeVisible();
+    await expect(player.getByText('Гостевой трек', {exact:true})).toBeVisible();
     const play = player.getByRole('button', {name:'Слушать', exact:true});
     await expect(play.or(player.getByRole('button', {name:'Пауза', exact:true}))).toBeVisible();
     if (await play.isVisible()) await play.click();
     await expect.poll(async () => (await audioState(shared))?.time ?? 0).toBeGreaterThan(0.3);
-    await expect(shared.getByRole('button', {name:'Слушать полную версию', exact:true})).toHaveCount(0);
+    await shared.evaluate(() => { (window as any).__qqmAudio.currentTime = 45; });
+    await expect.poll(async () => (await audioState(shared))?.time ?? 0).toBeGreaterThan(45);
+    await expect(shared.getByRole('dialog')).toHaveCount(0);
+    const unavailable = await page.request.post('/api/community/shares', {data:{kind:'track', id:'dz:995533001'}});
+    expect(unavailable.ok()).toBeTruthy();
+    const missingToken = (await unavailable.json()).preview_url.split('/').pop();
+    const missing = await guest.request.get('/api/public/' + missingToken + '/audio/catalog');
+    expect(missing.status()).toBe(503);
+    expect(missing.headers()['x-qqmusic-share-error']).toBe('full_unavailable');
     expect((await page.request.delete('/api/community/shares/' + id)).ok()).toBeTruthy();
-    expect((await guest.request.get('/api/public/' + token + '/audio/preview')).status()).toBe(404);
+    expect((await guest.request.get('/api/public/' + token + '/audio/catalog')).status()).toBe(404);
   } finally { await guest.close(); }
 });
 

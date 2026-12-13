@@ -7,7 +7,7 @@ import { addToQueue, playNext, playPreview, useListen, usePreview, type ListenTr
 import { canPlayAll } from '../lib/player';
 import { enc, navigate } from '../lib/router';
 import { copyText } from '../lib/share';
-import { toast } from '../lib/ui';
+import { toast, toastError } from '../lib/ui';
 import { artistSeed, canWave, startWave, trackSeed } from '../lib/wave';
 import { CommunityPicker } from './CommunityPicker';
 import { Icon, type IconName } from './Icon';
@@ -106,37 +106,29 @@ function TrackMenu({ track, extra, inPlayer, startInPlaylist, onClose }: {
   const communityRef=track.nd_song_id?`nd:${track.nd_song_id}`:track.ref;
   const shareRef = track.ref?.startsWith('dz:') || track.ref?.startsWith('hm:') ? track.ref : communityRef;
   const canLink = !!shareRef && /^(nd|dz|hm):[A-Za-z0-9_.-]+$/.test(shareRef);
-  const copyLink = async (url: string, requiresAccount = false) => {
+  const copyLink = async (url: string) => {
     if (await copyText(url)) {
       onClose();
       toast('Ссылка скопирована', 'success');
-      if (requiresAccount) toast('По этой ссылке трек доступен после входа');
     } else {
       setLinkToCopy(url);
     }
   };
   const share = async () => {
     if (!shareRef || sharing) return;
-    const params = new URLSearchParams({ track: shareRef, title: track.title, artist: track.artist });
-    const duration = track.listen?.duration_s;
-    if (duration) params.set('duration', String(duration));
-    let url = '/#/home?' + params;
-    const publicRef = track.nd_song_id ? `nd:${track.nd_song_id}` : /^(nd|dz):/.test(shareRef) ? shareRef : null;
+    const publicRef = track.nd_song_id ? 'nd:' + track.nd_song_id : shareRef;
     setSharing(true);
     try {
-      if (publicRef) {
-        const shared = await withRequestTimeout(5000, signal => request<{ url: string; preview_url?: string | null }>('POST', '/api/community/shares', {
-          json: { kind: 'track', id: publicRef },
-          signal,
-        }));
-        url = shared.preview_url ?? shared.url;
-      }
-    } catch {
-      // A plain track link is still usable after the recipient signs in.
+      const shared = await withRequestTimeout(10000, signal => request<{ url: string; preview_url?: string | null }>('POST', '/api/community/shares', {
+        json: { kind: 'track', id: publicRef },
+        signal,
+      }));
+      await copyLink(new URL(shared.preview_url ?? shared.url, window.location.origin).href);
+    } catch (error) {
+      toastError(error);
     } finally {
       setSharing(false);
     }
-    await copyLink(new URL(url, window.location.origin).href, url.startsWith('/#/home?track='));
   };
   if (linkToCopy) return (
     <Sheet open onClose={onClose} title="Ссылка на трек"

@@ -59,7 +59,7 @@ export function MiniPlayer({ guest = false }: { guest?: boolean }) {
   }, [shown, desktop]);
   if (!track) return null;
   const source =
-    track.public_preview ? 'Превью · 30 сек' : info?.kind === 'full'
+    info?.kind === 'full'
       ? providerLabel(info.provider)
       : info?.kind === 'library'
         ? 'В библиотеке'

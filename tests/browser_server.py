@@ -51,6 +51,7 @@ os.environ.update(
 )
 from starlette.responses import JSONResponse
 
+from app import listen
 from app.db import session_scope
 from app.library.importer import album_reldir, library_abs
 from app.library.tagger import TagData, write_tags
@@ -429,32 +430,43 @@ def nd(request):
     return httpx.Response(200, json={"subsonic-response": body})
 
 
-def deezer_preview_fixture(request):
-    if request.url.path != "/track/995533000":
+def deezer_share_fixture(request):
+    if request.url.path not in {"/track/995533000", "/track/995533001"}:
         return httpx.Response(503, json={"error": "External catalog disabled in fixture"})
     return httpx.Response(200, json={
-        "id": 995533000, "title": "Гостевое превью", "artist": {"name": "Далёкие берега"},
-        "duration": 200, "preview": "https://preview.qqmusic.test/clip.mp3",
+        "id": int(request.url.path.rsplit("/", 1)[-1]), "title": "Гостевой трек",
+        "artist": {"name": "Далёкие берега"}, "duration": 200,
     })
 
 
-def preview_media_fixture(request):
-    audio = (root / "silence.mp3").read_bytes()
-    headers = {"Content-Type": "audio/mpeg", "Accept-Ranges": "bytes"}
-    range_value = request.headers.get("Range", "")
-    if range_value.startswith("bytes=0-"):
-        end = range_value.removeprefix("bytes=0-")
-        last = min(int(end), len(audio) - 1) if end.isdecimal() else len(audio) - 1
-        headers["Content-Range"] = f"bytes 0-{last}/{len(audio)}"
-        audio = audio[:last + 1]
-    headers["Content-Length"] = str(len(audio))
-    return httpx.Response(206 if "Content-Range" in headers else 200, stream=httpx.ByteStream(audio), headers=headers)
+open_real_media = listen.open_media
+choose_real_media = listen.choose
+
+
+async def share_choice_fixture(ref, **options):
+    if ref == "hm:995533000":
+        assert options.get("full_only") is True
+        return listen.Choice(ref, "full", "Далёкие берега", "Гостевой трек", 200)
+    return await choose_real_media(ref, **options)
+
+
+async def share_media_fixture(selected, range_header, **options):
+    if selected in ("dz:995533000", "dz:995533001", "hm:995533000"):
+        assert options.get("full_only") is True
+        if selected.endswith("1"):
+            raise listen.ListenError(503, "Полная версия недоступна", code="full_unavailable")
+        choice = listen.Choice(selected, "full", "Далёкие берега", "Гостевой трек", 200)
+        return listen.Media(choice, path=root / "silence.mp3", media_type="audio/mpeg")
+    return await open_real_media(selected, range_header, **options)
+
+
+listen.open_media = share_media_fixture
+listen.choose = share_choice_fixture
 
 
 with respx.mock(assert_all_called=False, assert_all_mocked=True) as mock:
     mock.route(host="navidrome.demo").mock(side_effect=nd)
-    mock.route(host="api.deezer.com").mock(side_effect=deezer_preview_fixture)
-    mock.route(host="preview.qqmusic.test").mock(side_effect=preview_media_fixture)
+    mock.route(host="api.deezer.com").mock(side_effect=deezer_share_fixture)
     mock.route().mock(
         return_value=httpx.Response(
             503, json={"error": "External network disabled in fixture"}

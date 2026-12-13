@@ -10,7 +10,7 @@ import { LoginPage } from './Login';
 import { ApiError, request } from '../api/client';
 import { Button, Empty, ErrorState, Loading, Sheet } from '../components/ui';
 import { useAsync } from '../lib/hooks';
-import { getListenState, listenAll, startSharedListening, toggle, useListen, type ListenTrack } from '../lib/listen';
+import { getListenState, startSharedListening, toggle, useListen, type ListenTrack } from '../lib/listen';
 
 interface SharedTrack {
   uid: string;
@@ -20,8 +20,6 @@ interface SharedTrack {
   available: boolean;
   stream_url: string;
   cover_url?: string | null;
-  preview?: boolean;
-  catalog_ref?: string;
 }
 
 export function linkedTrack(query: URLSearchParams): ListenTrack | null {
@@ -57,7 +55,6 @@ export function SharedPlayback({ token, onSignIn }: { token: string; onSignIn?: 
         ref: 'shared:' + i + ':' + track.uid,
         title: track.title, artist: track.artist, duration_s: track.duration_s, public_stream: expected,
         cover_url: track.cover_url === '/api/public/' + token + '/cover' ? track.cover_url : undefined,
-        public_preview: track.preview === true,
       }] : [];
     });
     if (!queue.length) return;
@@ -73,8 +70,6 @@ export function SharedPlayback({ token, onSignIn }: { token: string; onSignIn?: 
     const reason = failure.current;
     if (reason && Object.prototype.hasOwnProperty.call(ended, reason)) return <Empty icon="link"
       title={ended[reason as keyof typeof ended]} text="Попросите отправителя поделиться новой ссылкой." />;
-    if (reason === 'share_preview_unavailable') return <Empty icon="note" title="Превью трека недоступно"
-      text="Попробуйте ещё раз позже." />;
     if (reason === 'share_members') return <Empty icon="lock" title="Ссылка для участников плейлиста"
       text={onSignIn ? 'Войдите в аккаунт, которому открыт доступ.' : 'Текущему аккаунту не открыт доступ к плейлисту.'}>
       {onSignIn && <Button onClick={onSignIn}>Войти в аккаунт</Button>}
@@ -83,15 +78,6 @@ export function SharedPlayback({ token, onSignIn }: { token: string; onSignIn?: 
   }
   if (res.data && !res.data.tracks.some(track => track.available)) {
     return <p role="status" className="px-4 py-4 text-sm text-muted">Файлы по этой ссылке недоступны</p>;
-  }
-  const preview = res.data?.tracks[0];
-  if (!onSignIn && preview?.preview && preview.catalog_ref && /^dz:[0-9]{1,20}$/.test(preview.catalog_ref)) {
-    const ref = preview.catalog_ref;
-    return <div className="px-4 pt-3">
-      <Button small icon="play" onClick={() => listenAll([{ ref, title: preview.title, artist: preview.artist }], { shuffle: false })}>
-        Слушать полную версию
-      </Button>
-    </div>;
   }
   return null;
 }
@@ -129,7 +115,7 @@ export function GuestShareHome({ token, linked, onLogin }: {
       <h1 className="sr-only">Главная</h1>
       <WaveHero guest={{
         label: running ? 'Пауза' : token ? 'Слушать трек' : 'Войти и слушать',
-        status: track ? [track.title, track.artist, track.public_preview ? 'Превью · 30 сек' : null].filter(Boolean).join(' · ')
+        status: track ? [track.title, track.artist].filter(Boolean).join(' · ')
           : linked ? [linked.title, linked.artist].filter(Boolean).join(' · ') : 'Трек по ссылке',
         running,
         disabled: !!token && (!track || phase === 'loading' || phase === 'resolving'),

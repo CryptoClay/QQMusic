@@ -36,7 +36,6 @@ import { wantsLightAudio } from './streamQuality';
 export interface ListenTrack {
   ref: string;
   public_stream?: string;
-  public_preview?: boolean;
   /** the library song, when the track is one: the Hub knows a playlist's song by this id (`idOf`) */
   nd_song_id?: string | null;
   /** a recommendation of the smart shuffle (`lib/smartShuffle.ts`): ✨ in the player and the queue; `label` — «Рекомендация
@@ -455,7 +454,7 @@ function el(): HTMLAudioElement {
     const code = a.error?.code ?? 2;
     if (code === 1) return;
     const unresolvedNetworkError = code === 2 && !waveHasPlayed && state.phase !== 'playing' &&
-      !!state.track && !state.track.public_stream && !state.track.nd_song_id && !state.track.ref.startsWith('nd:');
+      !!state.track && !state.track.nd_song_id && !state.track.ref.startsWith('nd:');
     if (code === 4 || unresolvedNetworkError) void diagnoseStream(a, code);
     else recoverStream(a, code);
   });

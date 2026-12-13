@@ -113,11 +113,7 @@ async def prefetch(body: ListenPrefetchIn, user: User = Depends(current_user)):
 
 @router.get("/preview")
 async def preview(ref: str, request: Request, user: User = Depends(current_user)):
-    return await preview_response(ref, request)
-
-
-async def preview_response(ref: str, request: Request):
-    """Proxy the catalog preview only; the caller checks permission to access it."""
+    """Proxy the catalog preview only; does not resolve or record a full-track listen."""
     try:
         choice = await listen.choose_preview(ref)
         response, source = await listen.open_stream(choice, request.headers.get("range"))
@@ -151,14 +147,18 @@ async def stream(ref: str, request: Request, q: str | None = None, full: bool = 
         from app.imports.core import listened
 
         await listened(user.id, ref)  # a track of an economy import is downloaded once listened to
-    variant = {"X-QQMusic-Listen-Kind": m.choice.kind, "X-HomeMusic-Listen-Kind": m.choice.kind}
-    if m.variant:
-        variant["X-QQMusic-Variant"] = m.variant
-        variant["X-HomeMusic-Variant"] = m.variant
-    if m.path is not None:
-        return FileResponse(m.path, media_type=m.media_type, headers={"Cache-Control": "no-store", **variant})
-    headers = {**m.headers, "accept-ranges": "bytes", "cache-control": "no-store", **variant}
-    if m.body is None:
-        return Response(status_code=m.status, headers=headers)
-    return StreamingResponse(m.body, status_code=m.status, headers=headers, media_type=m.media_type,
-                             background=BackgroundTask(m.close) if m.close else None)
+    return media_response(m)
+
+
+def media_response(media: listen.Media, extra_headers: dict[str, str] | None = None):
+    headers = {"Cache-Control": "no-store", "X-QQMusic-Listen-Kind": media.choice.kind,
+               "X-HomeMusic-Listen-Kind": media.choice.kind, **(extra_headers or {})}
+    if media.variant:
+        headers["X-QQMusic-Variant"] = media.variant
+    if media.path is not None:
+        return FileResponse(media.path, media_type=media.media_type, headers=headers)
+    headers = {**media.headers, "Accept-Ranges": "bytes", **headers}
+    if media.body is None:
+        return Response(status_code=media.status, headers=headers)
+    return StreamingResponse(media.body, status_code=media.status, headers=headers, media_type=media.media_type,
+                             background=BackgroundTask(media.close) if media.close else None)
