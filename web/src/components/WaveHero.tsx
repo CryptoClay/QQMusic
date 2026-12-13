@@ -1,5 +1,6 @@
 import { hasNext, hasPrev, next, previousTrack, toggle, useListen } from '../lib/listen';
 import { canWave, startWave, useWave } from '../lib/wave';
+import { WaveMode } from './WaveMode';
 import { Icon } from './Icon';
 import { IconButton, Spinner } from './ui';
 
@@ -40,6 +41,7 @@ export function WaveHero({ guest }: { guest?: {
         {!guest && <IconButton icon="next" label="Следующий трек волны" className="home-wave-skip"
           disabled={!on || !canNext || starting !== null} onClick={next} />}
       </div>
+      {!guest && on && <div className="mt-3"><WaveMode /></div>}
     </section>
   );
 }

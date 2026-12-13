@@ -11,7 +11,7 @@ import { Link, enc, useRouteView } from '../lib/router';
 import { useSession } from '../lib/session';
 import { attempt } from '../lib/ui';
 
-export const playlistArtwork = (p: PlaylistOut) => p.cover_art ? '/api/nd/cover/' + enc(p.cover_art) + '?size=180' : null;
+export const playlistArtwork = (p: PlaylistOut) => p.cover_url ?? (p.cover_art ? '/api/nd/cover/' + enc(p.cover_art) + '?size=180' : null);
 const collator = new Intl.Collator('ru', { numeric: true, sensitivity: 'base' });
 const lastPlayed = (p: PlaylistOut) => p.last_played_at ? parseTime(p.last_played_at).getTime() : 0;
 

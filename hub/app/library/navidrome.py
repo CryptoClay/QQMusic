@@ -163,8 +163,8 @@ class NavidromeClient:
     async def get_playlist(self, playlist_id: str) -> dict:
         return (await self.call("getPlaylist", {"id": playlist_id})).get("playlist", {})
 
-    async def create_playlist(self, name: str, song_ids: list[str] | None = None) -> dict:
-        body = await self.call("createPlaylist", {"name": name, "songId": song_ids or None})
+    async def create_playlist(self, name: str, song_ids: list[str] | None = None, *, form: bool = False) -> dict:
+        body = await self.call("createPlaylist", {"name": name, "songId": song_ids or None}, form=form)
         return body.get("playlist", {})
 
     async def update_playlist(
@@ -175,6 +175,7 @@ class NavidromeClient:
         comment: str | None = None,
         add: list[str] | None = None,
         remove_indexes: list[int] | None = None,
+        form: bool = False,
     ) -> None:
         await self.call(
             "updatePlaylist",
@@ -185,6 +186,7 @@ class NavidromeClient:
                 "songIdToAdd": add or None,
                 "songIndexToRemove": remove_indexes or None,
             },
+            form=form,
         )
 
     async def set_playlist_songs(self, playlist_id: str, song_ids: list[str], chunk: int = 300) -> None:

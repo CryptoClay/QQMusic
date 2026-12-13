@@ -1051,7 +1051,7 @@ async def start(user: User, seed: dict[str, Any] | None, mode: str | None, *, or
 
 
 async def next_batch(
-    user: User, sid: str, played: list[Any], queued: list[str], *, recent: list[str] | None = None,
+    user: User, sid: str, played: list[Any], queued: list[str], *, recent: list[str] | None = None, mode: str | None = None,
 ) -> Batch:
     rt = await _runtime(sid, user)
     if not rt.state.pool and rt.tasks:  # nothing to pick from yet: the sources still answer (outside the lock)
@@ -1067,6 +1067,10 @@ async def next_batch(
             seed_json = row.seed_json if row else None
             if row is not None:
                 row.next_calls = (row.next_calls or 0) + 1
+                if mode is not None:
+                    row.mode = mode
+        if mode is not None:
+            rt.mode = mode
         await _profile(rt, user)  # Must follow the event transaction, including external state changes.
         await learn(sid, rt, events)
         st = rt.state

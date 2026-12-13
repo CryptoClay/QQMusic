@@ -1213,14 +1213,14 @@ export function extendQueue(list: readonly ListenTrack[]) {
 
 /** The tracks after the current one are replaced (the Hub picked «Моя волна» anew, `lib/wave.ts`). A queue that ran
  * out meanwhile plays on. */
-export function replaceUpcoming(list: readonly ListenTrack[], readiness?: ReadonlyMap<string, WaveReadiness>) {
+export function replaceUpcoming(list: readonly ListenTrack[], readiness?: ReadonlyMap<string, WaveReadiness>, keepOld = true) {
   if (!state.track) return;
   const ended = state.phase === 'ended';
   const history = state.queue.slice(0, state.index + 1);
   if (onWave()) {
     if (readiness) waveReadiness = { context: state.context, tracks: readiness };
     const old = state.queue.slice(state.index + 1);
-    const candidates = uniqueWaveTracks([...list, ...old], history);
+    const candidates = uniqueWaveTracks(keepOld ? [...list, ...old] : list, history);
     const upcoming = (readiness ? prioritizeWaveTracks(candidates, readiness) : candidates)
       .slice(0, Math.max(list.length, old.length));
     if (upcoming.length !== old.length || upcoming.some((track, i) => track !== old[i])) {

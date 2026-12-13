@@ -2,10 +2,10 @@ import { Fragment, memo, useEffect, useMemo, useRef, useState } from 'react';
 import { getListenState, moveInQueue, playQueueAt, removeFromQueue, useListen } from '../lib/listen';
 import { fmtDuration } from '../lib/format';
 import { Button, Cover, IconButton, cx } from './ui';
-import { api, request } from '../api/client';
+import { request } from '../api/client';
 import { useAsync, useInterval } from '../lib/hooks';
-import { attempt, toast } from '../lib/ui';
-import { PlaylistPicker, type PlaylistPick } from './pickers';
+import { toast } from '../lib/ui';
+import { SaveCollection } from './SaveCollection';
 import { TrackMenuButton } from './TrackMenu';
 import { Icon } from './Icon';
 
@@ -27,23 +27,8 @@ export const PlayerQueue = memo(function PlayerQueue({ timeline = false }: { tim
   const stages = preparation.data?.key === key ? preparation.data.stages : undefined;
   useInterval(() => preparation.reload(true), upcoming.some(ref => stages?.[ref] !== 'ready') ? 4000 : null);
   const [selection, setSelection] = useState<Set<(typeof queue)[number]> | null>(null);
-  const [picker, setPicker] = useState(false);
-  const [saving, setSaving] = useState(false);
+  const [picker, setPicker] = useState<typeof queue | null>(null);
   const selected = queue.filter(t => selection?.has(t));
-  const save = async (pick: PlaylistPick) => {
-    setSaving(true);
-    try {
-      const songs = [...new Set(selected.flatMap(t => t.nd_song_id ? [t.nd_song_id] : t.ref.startsWith('nd:') ? [t.ref.slice(3)] : []))];
-      const refs = [...new Set(selected.filter(t => !t.nd_song_id && !t.ref.startsWith('nd:')).map(t => t.ref))];
-      const result = await attempt(async () => {
-        const playlistId = pick.kind === 'existing' ? pick.playlist.id : (await api.createPlaylist(pick.name)).id;
-        if (songs.length) await api.addToPlaylist(playlistId, { song_ids: songs });
-        if (refs.length) await api.download({ track_refs: refs, playlist_id: playlistId });
-        return true;
-      }, refs.length ? 'Плейлист обновлён · остальные треки добавятся после загрузки' : 'Треки добавлены в плейлист');
-      if (result) { setPicker(false); setSelection(null); }
-    } finally { setSaving(false); }
-  };
   const current = useRef<HTMLLIElement>(null);
   const box = useRef<HTMLElement>(null);
   const drag = useRef<{ from: number; to: number; y: number; queue: typeof queue; active: boolean } | null>(null);
@@ -84,11 +69,15 @@ export const PlayerQueue = memo(function PlayerQueue({ timeline = false }: { tim
       </div>
       <div className="flex min-h-11 flex-wrap items-center gap-2 px-4 pb-2">
         {selection ? <>
-          <Button small disabled={!selected.length} onClick={() => setPicker(true)}>В плейлист · {selected.length}</Button>
+          <Button small disabled={!selected.length} onClick={() => setPicker(selected)}>В плейлист · {selected.length}</Button>
           <Button small variant="ghost" onClick={() => setSelection(null)}>Снять выбор</Button>
-        </> : <Button small variant="ghost" icon="playlist" onClick={() => setSelection(new Set())}>Выбрать треки</Button>}
+        </> : <>
+          <Button small icon="playlist" disabled={!queue.length} onClick={() => setPicker([...queue])}>Сохранить очередь</Button>
+          <Button small variant="ghost" disabled={!queue.length} onClick={() => setSelection(new Set())}>Выбрать треки</Button>
+        </>}
       </div>
-      <PlaylistPicker open={picker} onClose={() => { if (!saving) setPicker(false); }} busy={saving} onPick={save} />
+      {picker && <SaveCollection tracks={picker} title={selection ? 'Добавить выбранные треки' : 'Сохранить очередь'}
+        onClose={() => setPicker(null)} onSaved={() => { setPicker(null); setSelection(null); }} />}
       {pageCount > 1 && <nav aria-label="Страницы очереди" className="flex items-center justify-between gap-2 px-4 pb-2">
         <Button small disabled={page === 0} onClick={() => movePage(-1)}>Назад</Button>
         <span className="text-center text-xs tabular-nums text-muted" aria-live="polite">

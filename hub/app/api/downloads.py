@@ -281,7 +281,9 @@ async def create(body: DownloadIn, user: User = Depends(current_user), s: AsyncS
 @router.get("", response_model=list[DownloadItemOut])
 async def list_items(status: str | None = None, limit: int = Query(100, le=500), user: User = Depends(current_user),
                      s: AsyncSession = Depends(get_session, scope="function")):
-    stmt = select(DownloadItem).where(DownloadItem.user_id == user.id)
+    stmt = select(DownloadItem).where(
+        DownloadItem.user_id == user.id, func.json_type(DownloadItem.query_json, "$.playlist_song_id").is_(None),
+    )
     if status:
         stmt = stmt.where(DownloadItem.status.in_([x.strip() for x in status.split(",") if x.strip()]))
     rows = (await s.execute(stmt.order_by(DownloadItem.id.desc()).limit(limit))).scalars().all()

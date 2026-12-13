@@ -1,3 +1,4 @@
+import { WaveMode } from '../components/WaveMode';
 import { DeviceButton, SleepButton } from '../components/PlayerTools';
 import { openPlayerTool } from '../lib/playerTools';
 import { useEffect, useRef, useState } from 'react';
@@ -287,6 +288,7 @@ export function PlayerPage() {
                 </div>
               )}
               <footer className="player-footer">
+                {context.startsWith('wave:') && <div className="flex justify-center py-1"><WaveMode /></div>}
                 <div className="player-views" role="group" aria-label="Дополнительные кнопки плеера">
                   <RepeatButton large />
                   <IconButton icon="sliders" size={21} label="Качество звука" onClick={() => openPlayerTool('quality')} />

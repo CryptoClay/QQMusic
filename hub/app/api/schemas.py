@@ -503,6 +503,7 @@ class UploadCommitOut(BaseModel):
 
 
 class PlaylistOut(BaseModel):
+    cover_url: str | None = None
     last_played_at: datetime | None = None
     id: str
     name: str
@@ -573,6 +574,7 @@ class NdHomeOut(BaseModel):
 
 
 class PlaylistPageOut(PlaylistOut):
+    order_version: str | None = None
     tracks: list[NdSongOut] = []
 
 
@@ -982,6 +984,7 @@ class WaveStartIn(BaseModel):
 
 
 class WaveNextIn(BaseModel):
+    mode: MixMode | None = None
     recent: list[str] = Field(default_factory=list, max_length=50)
     # the events since the previous call (`PlayEventIn` each, validated one by one); stored with context wave:<id>
     played: list[Any] = Field(default_factory=list, max_length=500)

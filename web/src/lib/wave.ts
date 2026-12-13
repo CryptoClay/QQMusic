@@ -34,6 +34,8 @@ const RETRY_MS = 4000;
 interface Session {
   id: string;
   title: string;
+  mode?: RadioMode;
+  requestedMode?: RadioMode;
   context: string;
   refs: Set<string>;
   songs: Set<string>;
@@ -56,11 +58,11 @@ const waveReadiness = new Map<string, WaveReadiness>();
 const unavailable = new Set<string>();
 let starting: string | null = null; // the seed being started ('' — the user's own wave)
 const subscribers = new Set<() => void>();
-let snapshot: { title: string | null; starting: string | null } = { title: null, starting: null };
+let snapshot: { title: string | null; starting: string | null; mode?: RadioMode; pendingMode?: RadioMode } = { title: null, starting: null };
 
 function emit() {
   persistWave();
-  snapshot = { title: session?.title ?? null, starting };
+  snapshot = { title: session?.title ?? null, starting, mode: session?.mode, pendingMode: session?.requestedMode };
   for (const fn of subscribers) fn();
 }
 
@@ -69,7 +71,7 @@ function persistWave() {
   try {
     const key = SESSION_KEY + sessionAccount;
     if (!session) clientStorage.removeItem(key);
-    else clientStorage.setItem(key, JSON.stringify({ id: session.id, title: session.title,
+    else clientStorage.setItem(key, JSON.stringify({ id: session.id, title: session.title, mode: session.mode, requestedMode: session.requestedMode,
       refs: [...session.refs], songs: [...session.songs], pending: [...session.inFlight, ...session.pending] }));
   } catch { /* The current wave can still play without storage. */ }
 }
@@ -84,10 +86,10 @@ export function restoreWave(account: number | null) {
   sessionAccount = account;
   if (account !== null && !canPlayAll() && st.track && st.context.startsWith('wave:')) {
     const id = st.context.slice('wave:'.length);
-    let saved: { id?: string; title?: string; refs?: string[]; songs?: string[]; pending?: PlayEventIn[] } | null = null;
+    let saved: { id?: string; title?: string; mode?: RadioMode; requestedMode?: RadioMode; refs?: string[]; songs?: string[]; pending?: PlayEventIn[] } | null = null;
     try { saved = JSON.parse(clientStorage.getItem(SESSION_KEY + account) ?? 'null'); } catch { /* rebuild from the queue */ }
     if (saved?.id !== id) saved = null;
-    session = { id, title: typeof saved?.title === 'string' ? saved.title : 'Моя волна', context: st.context,
+    session = { id, title: typeof saved?.title === 'string' ? saved.title : 'Моя волна', context: st.context, mode: saved?.mode, requestedMode: saved?.requestedMode,
       refs: new Set([...(Array.isArray(saved?.refs) ? saved.refs.filter((r) => typeof r === 'string') : []), ...st.queue.map((t) => t.ref)]),
       songs: new Set(Array.isArray(saved?.songs) ? saved.songs.filter((r) => typeof r === 'string') : []),
       pending: Array.isArray(saved?.pending) ? saved.pending.filter((e) => e && typeof e.event_id === 'string') : [],
@@ -168,7 +170,7 @@ export async function startWave(seed: WaveSeedIn | null | undefined, origin: Wav
       playWave(w);
       return true;
     }
-    const s: Session = { id: w.session_id, title: w.title, context: `wave:${w.session_id}`, refs: new Set(), songs: new Set(), pending: [], inFlight: [], busy: false, again: false };
+    const s: Session = { id: w.session_id, title: w.title, mode: w.mode, context: `wave:${w.session_id}`, refs: new Set(), songs: new Set(), pending: [], inFlight: [], busy: false, again: false };
     remember(s, w);
     const tracks = uniqueWaveTracks(w.tracks.map(listenTrack));
     // A wave is a new list even when its seed is already playing; listen() would only toggle pause.
@@ -271,9 +273,21 @@ subscribeListening(() => {
   if (session && (!getListenState().track || getListenState().context !== session.context)) end();
   else watchUpcoming();
 });
-window.addEventListener('online', () => { queueKey = ''; watchUpcoming(); });
+window.addEventListener('online', () => {
+  queueKey = '';
+  watchUpcoming();
+  if (session?.requestedMode) void ask();
+});
 
 /** The events since the last call and the refs still ahead go to the Hub; its picks replace them. */
+export function changeWaveMode(mode: RadioMode) {
+  const active = session;
+  if (!active || active.requestedMode === mode || (!active.requestedMode && active.mode === mode)) return;
+  active.requestedMode = mode;
+  emit();
+  void ask();
+}
+
 async function ask() {
   const s = session;
   if (!s) return;
@@ -290,23 +304,35 @@ async function ask() {
   s.inFlight = played;
   persistWave();
   const st = getListenState();
-  const queued = st.queue.slice(st.index + 1).map((t) => t.ref);
+  const mode = s.requestedMode;
+  const queued = mode ? [] : st.queue.slice(st.index + 1).map((t) => t.ref);
   try {
     const recent = [...new Set([
       ...st.queue.slice(Math.max(0, st.index - 31), st.index + 1).map((t) => t.ref),
       ...unavailable,
     ])];
-    const w = await api.waveNext(s.id, { played, queued, recent }, ctl.signal);
+    const w = await api.waveNext(s.id, { played, queued, recent, mode }, ctl.signal);
     if (session !== s || getListenState().context !== s.context) return;
     remember(s, w);
-    if (w.tracks.length) replaceUpcoming(w.tracks.map(listenTrack), readinessForQueue());
-    else if (w.pending) scheduleRefill(s);
+    s.mode = w.mode;
+    if (s.requestedMode && s.requestedMode !== mode) return;
+    if (w.tracks.length) {
+      if (mode) s.requestedMode = undefined;
+      replaceUpcoming(w.tracks.map(listenTrack), readinessForQueue(), !mode);
+    } else if (w.pending) scheduleRefill(s);
+    else if (mode) s.requestedMode = undefined;
+    emit();
   } catch (e) {
     if (session !== s || getListenState().context !== s.context) return;
     if (e instanceof ApiError && e.status === 404) {
       end(); // the session is over (a day without it): the queue plays out
     } else {
       s.pending.unshift(...played);
+      if (mode && s.requestedMode === mode && navigator.onLine) {
+        s.requestedMode = undefined;
+        emit();
+        toastError(e);
+      }
       if (navigator.onLine && (ctl.signal.aborted || (e instanceof ApiError && e.status >= 500))) scheduleRefill(s);
     }
   } finally {

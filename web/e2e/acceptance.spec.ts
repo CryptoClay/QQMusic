@@ -493,9 +493,11 @@ test('mobile queue supports undo, batch playlist additions and playback diagnost
   await queue.getByRole('checkbox',{name:'Выбрать «Останься до утра»',exact:true}).first().check();
   await queue.getByRole('checkbox',{name:'Выбрать «Тише города»',exact:true}).first().check();
   await queue.getByRole('button',{name:'В плейлист · 2',exact:true}).click();
-  const added = page.waitForRequest(req => req.method() === 'POST' && req.url().includes('/api/playlists/1/add'));
+  const added = page.waitForResponse(response => response.url().endsWith('/api/playlists/save-collection'));
   await page.getByRole('button',{name:/Ночной маршрут 1 90/}).first().click();
-  expect((await added).postDataJSON()).toEqual({song_ids:['nd2','nd3']});
+  const saved = await added;
+  expect(saved.ok()).toBeTruthy();
+  expect(saved.request().postDataJSON()).toEqual({playlist_id:'1', refs:['nd:nd2','nd:nd3']});
   await page.goto('/#/player');
   await expect(page.getByRole('link',{name:'Понравившиеся',exact:true})).toBeVisible();
   await page.getByRole('region',{name:'Сейчас играет',exact:true}).getByRole('button',{name:/Ещё: «Северный свет»/}).click();
@@ -940,4 +942,125 @@ test('confirmed missing lyrics hide the lyrics control in both players', async (
   await fullSearch;
   await expect(page.locator('[data-player-swipe]')).toBeVisible();
   await expect(page.getByRole('button', {name:'Текст песни', exact:true})).toHaveCount(0);
+});
+
+
+test('release playlist editor keeps queue order and rejects stale edits', async ({page}) => {
+  await login(page);
+  const title = 'Очередь ' + Date.now();
+  const created = await page.request.post('/api/playlists/save-collection', {
+    data: {name: title, refs: ['nd:nd2', 'nd:nd1', 'nd:nd2']},
+  });
+  expect(created.status(), await created.text()).toBe(200);
+  const {playlist_id: id} = await created.json();
+  const url = '/api/playlists/' + id;
+  const before = await (await page.request.get(url)).json();
+  expect(before.tracks.map((track: {nd_song_id:string}) => track.nd_song_id)).toEqual(['nd2', 'nd1', 'nd2']);
+  await page.goto('/#/playlist/' + id);
+  await page.getByRole('button', {name:'Редактировать плейлист'}).click();
+  const editor = page.getByRole('dialog', {name:'Редактировать плейлист'});
+  await editor.getByRole('textbox', {name:'Название'}).fill(title + ' обновлена');
+  await editor.getByRole('button', {name:'Убрать повторы · 1'}).click();
+  const handles = editor.getByRole('button', {name:/Переместить/});
+  const from = (await handles.first().boundingBox())!;
+  const to = (await handles.nth(1).boundingBox())!;
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, {steps: 6});
+  await page.mouse.up();
+  await editor.getByRole('button', {name:'Сохранить', exact:true}).click();
+  await expect(page.getByRole('heading', {name:title + ' обновлена', level:1})).toBeVisible();
+  const after = await (await page.request.get(url)).json();
+  expect(after.tracks.map((track: {nd_song_id:string}) => track.nd_song_id)).toEqual(['nd1', 'nd2']);
+  const stale = await page.request.patch(url, {data:{order:[1, 0], order_version:before.order_version}});
+  expect(stale.status()).toBe(409);
+  expect((await page.request.patch('/api/playlists/save-other', {data:{name:'Подмена'}})).status()).toBe(403);
+  const png = await page.evaluate(() => document.createElement('canvas').toDataURL('image/png').split(',')[1]);
+  await page.getByRole('button', {name:'Редактировать плейлист'}).click();
+  const cover = page.waitForResponse(response => response.url().endsWith(url + '/cover') && response.request().method() === 'PUT');
+  await editor.getByLabel('Сменить обложку').setInputFiles({name:'cover.png', mimeType:'image/png', buffer:Buffer.from(png, 'base64')});
+  expect((await cover).ok()).toBeTruthy();
+  const image = await page.request.get(url + '/cover');
+  expect(image.headers()['content-type']).toBe('image/jpeg');
+});
+
+test('release favorite acts on the selection and can undo the unlike', async ({page}) => {
+  await page.setExtraHTTPHeaders({'x-qqmusic-fixture':'large-favorites'});
+  await login(page);
+  await page.goto('/#/liked');
+  await page.getByRole('button', {name:'Выбрать треки', exact:true}).click();
+  await page.getByRole('checkbox', {name:'Выбрать «Избранное №0001»'}).check();
+  await page.getByRole('button', {name:'В плейлист · 1'}).click();
+  const picker = page.getByRole('dialog', {name:'Добавить понравившиеся в плейлист'});
+  await picker.getByPlaceholder('Название').fill('Из выборки ' + Date.now());
+  await picker.getByRole('button', {name:'Создать'}).click();
+  await expect(page.getByText('Треки сохранены в плейлист', {exact:true})).toBeVisible();
+
+  await page.getByRole('button', {name:'Выбрать треки', exact:true}).click();
+  await page.getByRole('checkbox', {name:'Выбрать «Избранное №0001»'}).check();
+  const unlike = page.waitForResponse(response => response.url().endsWith('/api/star') && response.request().postDataJSON().unstar === true);
+  await page.getByRole('button', {name:'Убрать лайки', exact:true}).click();
+  expect((await unlike).ok()).toBeTruthy();
+  const restore = page.waitForResponse(response => response.url().endsWith('/api/star') && response.request().postDataJSON().unstar === false);
+  await page.getByRole('button', {name:'Отменить', exact:true}).click();
+  expect((await restore).ok()).toBeTruthy();
+  await expect(page.getByText('Лайки восстановлены')).toBeVisible();
+});
+
+test('release wave applies the mode to the next song and saves the whole queue', async ({page}) => {
+  await page.setExtraHTTPHeaders({'x-qqmusic-fixture':'wave-readiness'});
+  await audioProbe(page);
+  await login(page);
+  await page.getByRole('button', {name:'Моя волна: слушать', exact:true}).click();
+  await expect.poll(async () => (await audioState(page))?.time ?? 0).toBeGreaterThan(0.5);
+  const next = page.waitForResponse(response => response.url().endsWith('/api/wave/acceptance-wave/next')
+    && response.request().postDataJSON().mode === 'discover');
+  await page.getByRole('combobox', {name:'Режим волны'}).selectOption('discover');
+  expect((await next).ok()).toBeTruthy();
+  const audio = await audioState(page);
+  expect(audio?.paused).toBe(false);
+  expect(decodeURIComponent(audio?.src || '')).toContain('ref=nd:nd1');
+  await page.goto('/#/player?panel=queue');
+  await expect(page.getByText('Новый трек', {exact:true})).toBeVisible();
+  await page.getByRole('button', {name:'Сохранить очередь', exact:true}).click();
+  const picker = page.getByRole('dialog', {name:'Сохранить очередь'});
+  await picker.getByPlaceholder('Название').fill('Снимок волны ' + Date.now());
+  const saved = page.waitForResponse(response => response.url().endsWith('/api/playlists/save-collection'));
+  await picker.getByRole('button', {name:'Создать'}).click();
+  const response = await saved;
+  expect(response.status(), await response.text()).toBe(200);
+  expect(response.request().postDataJSON().refs).toEqual(['nd:nd1', 'nd:nd2']);
+});
+
+test('release history is searchable, paginated and private', async ({page, browser}) => {
+  await audioProbe(page);
+  await login(page);
+  const title = 'Ёж ' + Date.now();
+  const events = Array.from({length:51}, (_, i) => ({
+    event_id: title + '-' + i, ts: new Date(Date.now() - i * 86_400_000).toISOString(),
+    kind:'start', client:'pwa', ref:'nd:nd1', nd_song_id:'nd1',
+    track_metadata:{title, artist_credit:'Далёкие берега'},
+  }));
+  const posted = await page.request.post('/api/plays/events', {data:{events}});
+  expect(posted.ok()).toBeTruthy();
+  const q = title.replace('Ё', 'е');
+  const history = await page.request.get('/api/plays/history', {params:{q}});
+  expect(history.headers()['cache-control']).toBe('private, no-store');
+  const {tracks, next} = await history.json();
+  expect(tracks).toHaveLength(50);
+  expect(next).toBeTruthy();
+  const last = await page.request.get('/api/plays/history', {params:{q, before:next}});
+  expect((await last.json()).tracks).toHaveLength(1);
+  const other = await browser.newPage();
+  try {
+    await login(other, 'editor');
+    expect((await (await other.request.get('/api/plays/history', {params:{q}})).json()).tracks).toEqual([]);
+    expect((await other.request.get('/api/plays/history', {params:{before:next}})).status()).toBe(404);
+  } finally { await other.close(); }
+  await page.goto('/#/history');
+  await page.getByRole('searchbox', {name:'Поиск по истории'}).fill(q);
+  const play = page.getByRole('button', {name:'Слушать «' + title + '»', exact:true}).first();
+  await expect(play).toBeVisible();
+  await play.click();
+  await expect.poll(async () => (await audioState(page))?.time ?? 0).toBeGreaterThan(0.2);
 });

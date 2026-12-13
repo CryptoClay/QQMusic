@@ -534,6 +534,7 @@ export interface UploadCommitOut {
 // --- playlists --------------------------------------------------------------------------------
 
 export interface PlaylistOut {
+  cover_url?: string | null;
   last_played_at?: string | null;
   id: string;
   name: string;
@@ -543,6 +544,7 @@ export interface PlaylistOut {
 }
 
 export interface PlaylistPageOut extends PlaylistOut {
+  order_version?: string | null;
   tracks: NdSongOut[];
 }
 
@@ -903,6 +905,7 @@ export type WaveOrigin = 'home_card' | 'catalog_card' | 'track_menu' | 'artist_m
   | 'search_file' | 'restart';
 
 export interface WaveNextIn {
+  mode?: MixMode;
   recent?: string[];
   /** the events since the previous call (the same ones go to /api/plays/events: one event_id is stored once) */
   played: PlayEventIn[];

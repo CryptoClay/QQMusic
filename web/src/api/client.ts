@@ -352,6 +352,15 @@ export const api = {
   // playlists
   playlists: (signal?: AbortSignal, recent = false) =>
     request<PlaylistOut[]>('GET', withQuery('/api/playlists', { recent: recent || undefined }), { signal }),
+  saveCollection: (refs: string[], destination: { name: string } | { playlist_id: string }) =>
+    request<{ playlist_id: string; queued: number }>('POST', '/api/playlists/save-collection', { json: { refs, ...destination } }),
+  editPlaylist: (id: string, body: { name?: string; order?: number[]; order_version?: string }) =>
+    request<OkOut>('PATCH', `/api/playlists/${enc(id)}`, { json: body }),
+  updatePlaylistCover: (id: string, file: File) => {
+    const form = new FormData();
+    form.set('file', file);
+    return request<OkOut>('PUT', `/api/playlists/${enc(id)}/cover`, { form });
+  },
   createPlaylist: (name: string) => request<PlaylistOut>('POST', '/api/playlists', { json: { name } }),
   addToPlaylist: (id: string, body: PlaylistAddIn) =>
     request<OkOut>('POST', `/api/playlists/${enc(id)}/add`, { json: body }),

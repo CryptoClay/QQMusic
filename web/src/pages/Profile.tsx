@@ -98,7 +98,7 @@ function Profile({ accountId, username }: { accountId: number; username: string 
       <section aria-labelledby="profile-recent-title" className="mt-8">
         <div data-reveal className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h2 id="profile-recent-title" className="text-xl font-bold tracking-tight sm:text-2xl">Недавно слушали</h2>
-          <Link to="/recap" className="qq-profile-link">Итоги месяца <Icon name="chevron" size={15} /></Link>
+          <Link to="/history" className="qq-profile-link">Вся история <Icon name="chevron" size={15} /></Link>
         </div>
         {recent.loading ? <SkeletonRows n={3} /> : recent.error ? <ErrorState text={recent.error} onRetry={() => recent.reload()} /> :
           recent.data?.length ? <ul className="overflow-hidden rounded-2xl border border-line bg-surface">

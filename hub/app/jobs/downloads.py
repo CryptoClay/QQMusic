@@ -862,8 +862,9 @@ async def process_playlist_adds(s: AsyncSession) -> None:
                 continue
             if item.status in ("failed", "cancelled", "needs_review"):
                 continue
-            if track is not None and track.nd_song_id:
-                ready.append((add, track.nd_song_id))
+            song_id = item.query_json.get("playlist_song_id") or (track.nd_song_id if track is not None else None)
+            if song_id:
+                ready.append((add, song_id))
                 continue
             break  # active downloads still finish in order
         new = [(add, song) for add, song in ready if not add.applied_song_id]
@@ -895,6 +896,9 @@ async def process_playlist_adds(s: AsyncSession) -> None:
         for add, item, _ in entries:
             if item.status in ("failed", "cancelled") or (add.applied_song_id and not blocked):
                 await s.delete(add)
+                if item.query_json.get("playlist_song_id"):
+                    await s.flush()
+                    await s.delete(item)
             elif not add.applied_song_id:
                 blocked = True
     await s.flush()

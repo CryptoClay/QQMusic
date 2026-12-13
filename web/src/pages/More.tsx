@@ -92,6 +92,7 @@ export function MorePage() {
           <SettingsGroup id="settings-library" title="Моя музыка">
             <Item icon="playlist" to="/playlists" title="Плейлисты" />
             <Item icon="note" to="/notes" title="Мои заметки и метки" />
+            <Item icon="note" to="/history" title="История прослушивания" />
             <Item icon="wave" to="/recap" title="Мои музыкальные итоги" sub="Любимые исполнители и открытия месяца" />
             <Item icon="playlist" to="/community" title="Музыка вместе" sub="Совместные плейлисты, заявки и общие ссылки" />
             <Item icon="upload" to="/upload" title="Загрузить файлы" />

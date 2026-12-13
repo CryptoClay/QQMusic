@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date
 from zoneinfo import ZoneInfoNotFoundError
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -43,35 +43,58 @@ async def startup_metrics(body: playback_metrics.StartupIn, user: User = Depends
     return Response(status_code=204)
 
 
+def listening_rows(user_id: int):
+    return select(PlayEvent).where(
+        PlayEvent.user_id == user_id,
+        PlayEvent.target_type == "track",
+        or_(PlayEvent.kind == "start", and_(PlayEvent.kind == "finish", PlayEvent.client == "navidrome")),
+        PlayEvent.superseded_scrobble.is_(False),
+        or_(PlayEvent.ref.is_not(None), PlayEvent.nd_song_id.is_not(None)),
+    ).order_by(PlayEvent.ts.desc(), PlayEvent.id.desc())
+
+
+def history_track(row: PlayEvent):
+    from app.api.medialib import cover_url
+
+    metadata = row.track_metadata or {}
+    nd = row.nd_song_id
+    return {"id": row.id, "ref": f"nd:{nd}" if nd else row.ref, "nd_song_id": nd, "played_at": row.ts,
+            "title": metadata.get("title") or "Трек без названия", "artist": metadata.get("artist_credit") or "",
+            "cover_url": cover_url(f"mf-{nd}") if nd else None, "duration_s": row.duration_s}
+
+
 @router.get("/api/plays/recent")
 async def recent_tracks(response: Response, user: User = Depends(current_user),
                         s: AsyncSession = Depends(get_session, scope="function")):
-    from app.api.medialib import cover_url
-
     response.headers["Cache-Control"] = "private, no-store"
+    return [history_track(row) for row in await s.scalars(listening_rows(user.id).limit(12))]
 
-    rows = (await s.scalars(
-        select(PlayEvent).where(
-            PlayEvent.user_id == user.id,
-            PlayEvent.target_type == "track",
-            or_(PlayEvent.kind == "start", and_(PlayEvent.kind == "finish", PlayEvent.client == "navidrome")),
-            PlayEvent.superseded_scrobble.is_(False),
-            or_(PlayEvent.ref.is_not(None), PlayEvent.nd_song_id.is_not(None)),
-        ).order_by(PlayEvent.ts.desc(), PlayEvent.id.desc()).limit(12)
-    )).all()
-    result = []
-    for row in rows:
-        metadata = row.track_metadata or {}
-        nd = row.nd_song_id
-        ref = f"nd:{nd}" if nd else row.ref
-        result.append({
-            "id": row.id, "ref": ref, "nd_song_id": nd, "played_at": row.ts,
-            "title": metadata.get("title") or "Трек без названия",
-            "artist": metadata.get("artist_credit") or "",
-            "cover_url": cover_url(f"mf-{nd}") if nd else None,
-            "duration_s": row.duration_s,
-        })
-    return result
+
+@router.get("/api/plays/history")
+async def history(response: Response, q: str = Query("", max_length=160), before: int | None = Query(None, gt=0),
+                  user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
+    response.headers["Cache-Control"] = "private, no-store"
+    stmt = listening_rows(user.id)
+    if before is not None:
+        cursor = await s.scalar(listening_rows(user.id).where(PlayEvent.id == before))
+        if cursor is None:
+            raise HTTPException(404, "Страница истории недоступна")
+        stmt = stmt.where(or_(PlayEvent.ts < cursor.ts, and_(PlayEvent.ts == cursor.ts, PlayEvent.id < cursor.id)))
+    needle = q.strip().casefold().replace("ё", "е")
+    size = 50
+    matches = []
+    rows = await s.stream_scalars((stmt if needle else stmt.limit(size + 1)).execution_options(yield_per=100))
+    try:
+        async for row in rows:
+            item = history_track(row)
+            if needle and needle not in (item["title"] + " " + item["artist"]).casefold().replace("ё", "е"):
+                continue
+            matches.append(item)
+            if len(matches) > size:
+                break
+    finally:
+        await rows.close()
+    return {"tracks": matches[:size], "next": matches[size - 1]["id"] if len(matches) > size else None}
 
 
 @router.get("/api/plays/summary")

@@ -5,6 +5,11 @@ import { CollectionHeading } from '../components/CollectionHeading';
 import { forgetOpenedCollection, useOpenedCollection } from '../lib/collectionHistory';
 import { playAll, TrackRow } from '../components/catalog';
 import { Icon } from '../components/Icon';
+import { PlaylistEditor } from '../components/PlaylistEditor';
+import { SaveCollection } from '../components/SaveCollection';
+import { playlistArtwork } from './Playlists';
+import { newEventId } from '../lib/plays';
+import { refreshStars } from '../lib/stars';
 import { LikeButton } from '../components/LikeButton';
 import { MusicProfile } from '../components/MusicProfile';
 import { Button, Cover, Empty, ErrorState, IconButton, PageHeader, SectionTitle, SkeletonRows, Spinner, cx } from '../components/ui';
@@ -15,7 +20,7 @@ import { useHubEvent } from '../lib/events';
 import { useAsync, useRememberScrollX } from '../lib/hooks';
 import { Link, enc, goBack, navigate, useRouteView } from '../lib/router';
 import { useSession } from '../lib/session';
-import { attempt, confirmDialog } from '../lib/ui';
+import { attempt, confirmDialog, toast } from '../lib/ui';
 import { useSmartForPage, useSmartPage } from '../lib/smartShuffle';
 import { canWave, seedKey, startWave, useWave } from '../lib/wave';
 
@@ -103,18 +108,26 @@ export function ListActions({ tracks, context, children }: { tracks: readonly Nd
   );
 }
 
-function SongList({ tracks, queue = tracks, extra, context, compact = false }: {
+function SongList({ tracks, queue = tracks, extra, context, compact = false, selection, toggle }: {
   tracks: readonly NdSongOut[];
   queue?: readonly NdSongOut[];
   context?: string;
   compact?: boolean;
+  selection?: Set<string> | null;
+  toggle?: (ref: string) => void;
   extra?: (t: NdSongOut, i: number) => Parameters<typeof TrackRow>[0]['menuExtra'];
 }) {
   return (
     <ul className={compact ? 'mx-2' : undefined}>
       {tracks.map((t, i) => (
-        <li key={`${t.ref}:${i}`}>
-          <TrackRow track={t} queue={queue} link={false} showAlbum={!compact} context={context} compact={compact} menuExtra={extra?.(t, i)} />
+        <li key={`${t.ref}:${i}`} className={selection ? 'flex items-center' : undefined}>
+          {selection && <label className="grid h-11 w-10 shrink-0 place-items-center">
+            <input type="checkbox" className="h-4 w-4 accent-accent" aria-label={`Выбрать «${t.title}»`}
+              checked={selection.has(t.ref)} onChange={() => toggle?.(t.ref)} />
+          </label>}
+          <div className={selection ? 'min-w-0 flex-1' : undefined}>
+            <TrackRow track={t} queue={queue} link={false} showAlbum={!compact} context={context} compact={compact} menuExtra={extra?.(t, i)} />
+          </div>
         </li>
       ))}
     </ul>
@@ -138,11 +151,13 @@ function Hero({ cover, round, title, sub, right }: { cover?: string | null; roun
 
 const LIKED_BATCH_SIZE = 50;
 
-function LikedTrackList({ tracks, compact, view, restoreKey }: {
+function LikedTrackList({ tracks, compact, view, restoreKey, selection, toggle }: {
   tracks: readonly NdSongOut[];
   compact: boolean;
   view: string;
   restoreKey: string;
+  selection: Set<string> | null;
+  toggle: (ref: string) => void;
 }) {
   const [limit, setLimit] = useState(() => {
     try {
@@ -175,7 +190,7 @@ function LikedTrackList({ tracks, compact, view, restoreKey }: {
 
   return (
     <>
-      <SongList tracks={tracks.slice(0, limit)} queue={tracks} context="liked" compact={compact} />
+      <SongList tracks={tracks.slice(0, limit)} queue={tracks} context="liked" compact={compact} selection={selection} toggle={toggle} />
       {remaining && <div ref={more} className="min-h-4 px-4 text-center" data-liked-more>
         {!canObserve && <Button small onClick={loadMore}>Загрузить ещё</Button>}
       </div>}
@@ -238,6 +253,48 @@ export function LikedPage() {
   }, [songs, q, sort, downloadedOnly]);
   const listKey = JSON.stringify([q, sort, downloadedOnly]);
   const restoreKey = `${viewKey}:rows`;
+  const [selection, setSelection] = useState<Set<string> | null>(null);
+  const [saveTracks, setSaveTracks] = useState<NdSongOut[] | null>(null);
+  const [editingLikes, setEditingLikes] = useState(false);
+  const chosen = songs.filter(t => selection?.has(t.ref));
+  const toggle = (ref: string) => {
+    if (editingLikes || !selection) return;
+    if (!selection.has(ref) && selection.size >= 200) {
+      toast('За раз можно выбрать до 200 треков');
+      return;
+    }
+    const next = new Set(selection);
+    if (next.has(ref)) next.delete(ref);
+    else next.add(ref);
+    setSelection(next);
+  };
+  const unlike = async () => {
+    setEditingLikes(true);
+    const targets = chosen.map(t => ({ target_type: 'track' as const, ref: t.ref, nd_song_id: t.nd_song_id,
+      target_data: { title: t.title, artist: t.artist, album_title: t.album_title, duration_s: t.duration_s,
+        cover_url: t.cover_url, cover_small_url: t.cover_small_url } }));
+    const apply = async (unstar: boolean) => {
+      const result = await attempt(() => api.star({ targets, unstar, client: 'pwa', context: 'liked', event_id: newEventId() }));
+      if (result) {
+        window.dispatchEvent(new CustomEvent('qqmusic:hub-favorite'));
+        void refreshStars(true);
+      }
+      return result;
+    };
+    try {
+      if (await apply(true)) {
+        const refs = new Set(chosen.map(track => track.ref));
+        res.setData(before => before && { ...before, songs: before.songs.filter(track => !refs.has(track.ref)) });
+        setSelection(null);
+        toast(`Убрано из понравившихся · ${targets.length}`, 'success', {
+          label: 'Отменить',
+          run: () => {
+            void apply(false).then(result => { if (result) toast('Лайки восстановлены', 'success'); });
+          },
+        });
+      }
+    } finally { setEditingLikes(false); }
+  };
 
   return (
     <div className="liked-page">
@@ -250,7 +307,15 @@ export function LikedPage() {
         <Empty icon="heart" title="Пока ничего" text="Ставьте ♥ трекам, альбомам и исполнителям — они соберутся здесь." />
       ) : (
         <>
-          <ListActions tracks={shown} context="liked" />
+          {selection ? <div className="flex flex-wrap gap-2 px-4 py-2">
+            <Button small variant="ghost" disabled={editingLikes} onClick={() => setSelection(null)}>Готово</Button>
+            <Button small disabled={!chosen.length || editingLikes} onClick={() => setSaveTracks([...chosen])}>В плейлист · {chosen.length}</Button>
+            <Button small disabled={!chosen.length} busy={editingLikes} onClick={() => void unlike()}>Убрать лайки</Button>
+          </div> : <ListActions tracks={shown} context="liked">
+            {!!shown.length && <IconButton icon="check" label="Выбрать треки" onClick={() => setSelection(new Set())} />}
+          </ListActions>}
+          {saveTracks && <SaveCollection tracks={saveTracks} title="Добавить понравившиеся в плейлист"
+            onClose={() => setSaveTracks(null)} onSaved={() => { setSaveTracks(null); setSelection(null); }} />}
           {songs.length > 0 && (
             <div className="liked-tools">
               <label className="liked-search">
@@ -278,7 +343,7 @@ export function LikedPage() {
             </div>
           )}
           {shown.length ? (
-            <LikedTrackList key={listKey} tracks={shown} compact={!desktop} view={listKey} restoreKey={restoreKey} />
+            <LikedTrackList key={listKey} tracks={shown} compact={!desktop} view={listKey} restoreKey={restoreKey} selection={selection} toggle={toggle} />
           ) : <Empty icon="search" title="Треки не найдены" />}
           {!q && <AlbumRow title="Альбомы" albums={res.data?.albums ?? []} rowKey="liked:albums" />}
           {!q && (res.data?.artists.length ?? 0) > 0 && (
@@ -307,12 +372,13 @@ export function ArtistRow({ artists, rowKey, radio }: { artists: NdArtistOut[]; 
 export function PlaylistPage({ id }: { id: string }) {
   const { me } = useSession();
   const res = useAsync((s) => api.playlist(id, s), [id]);
+  const [editing, setEditing] = useState(false);
   const p = res.data;
   const context = 'playlist:' + id;
   useSmartPage(context, p?.name ?? null);
   useOpenedCollection(p && {
     kind: 'playlist', to: '/playlist/' + enc(id), title: p.name, subtitle: tracksWord(p.song_count),
-    cover: p.tracks[0]?.cover_small_url || p.tracks[0]?.cover_url,
+    cover: p.cover_url || p.tracks[0]?.cover_small_url || p.tracks[0]?.cover_url,
   });
   const [filter, setFilter] = useRouteView<string>('playlist-filter:' + id, '');
   const needle = filter.trim().toLocaleLowerCase('ru');
@@ -321,8 +387,7 @@ export function PlaylistPage({ id }: { id: string }) {
   const visible = rows.map(({ track }) => track);
 
   const remove = async (i: number, t: NdSongOut) => {
-    if (await attempt(() => api.removeFromPlaylist(id, [i]), `«${t.title}» убран из плейлиста`))
-      res.setData((prev) => (prev ? { ...prev, song_count: prev.song_count - 1, duration_s: Math.max(0, prev.duration_s - (t.duration_s ?? 0)), tracks: prev.tracks.filter((_, j) => j !== i) } : prev));
+    if (await attempt(() => api.removeFromPlaylist(id, [i]), `«${t.title}» убран из плейлиста`)) res.reload(true);
   };
   const drop = async () => {
     if (!p || !(await confirmDialog({ title: `Удалить плейлист «${p.name}»?`, body: 'Песни останутся в библиотеке.', okLabel: 'Удалить', danger: true }))) return;
@@ -336,9 +401,14 @@ export function PlaylistPage({ id }: { id: string }) {
   if (!p) return (<><PageHeader title="Плейлист" back="/playlists" /><ErrorState text={res.error ?? 'Плейлист не найден'} onRetry={() => res.reload()} /></>);
   return (
     <div>
-      <PageHeader title={p.name} back="/playlists" right={<IconButton icon="trash" label="Удалить плейлист" onClick={drop} />} />
+      <PageHeader title={p.name} back="/playlists" right={<div className="flex gap-1">
+        <IconButton icon="edit" label="Редактировать плейлист" onClick={() => { res.reload(true); setEditing(true); }} />
+        <IconButton icon="trash" label="Удалить плейлист" onClick={drop} />
+      </div>} />
+      {editing && <PlaylistEditor key={`${id}:${p.order_version ?? ''}`} playlist={p} onClose={() => setEditing(false)}
+        onSaved={() => { setEditing(false); res.reload(true); }} onCover={() => res.reload(true)} />}
       <Hero
-        cover={p.tracks[0]?.cover_url}
+        cover={p.cover_url || p.tracks[0]?.cover_url || playlistArtwork(p)}
         title={p.name}
         sub={[tracksWord(p.song_count), p.duration_s ? fmtLength(p.duration_s) : null].filter(Boolean).join(' · ')}
       />

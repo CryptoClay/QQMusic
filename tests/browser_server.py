@@ -144,8 +144,11 @@ async def acceptance_fixtures(request, call_next):
             upcoming = [track("missing", "Сломанный источник", "Второй"), track("nd2", "Рабочая замена", "Третий")]
             if path == "/api/wave/start":
                 upcoming.insert(0, track("nd1", "Начало волны", "Первый"))
+            body = await request.json()
+            if body.get("mode") == "discover":
+                upcoming = [track("nd2", "Новый трек", "Третий")]
             return JSONResponse({"session_id": "acceptance-wave", "title": "Моя волна",
-                                 "mode": "normal", "pending": False, "tracks": upcoming})
+                                 "mode": body.get("mode") or "normal", "pending": False, "tracks": upcoming})
     return await call_next(request)
 
 
@@ -321,6 +324,8 @@ app.router.lifespan_context = lifespan
 
 nd_users = dict.fromkeys(("admin", "listener", "editor"), "test")
 saved_playlists = {"save-a": [], "save-b": [], "save-other": []}
+playlist_labels = {"save-a": "Для дороги", "save-b": "На вечер", "save-other": "Чужой сборник"}
+playlist_owners = {"save-a": "listener", "save-b": "listener", "save-other": "editor"}
 
 
 def nd(request):
@@ -335,7 +340,7 @@ def nd(request):
         body = json.loads(request.content)
         nd_users[body["userName"]] = body["password"]
         return httpx.Response(200, json={"id": body["userName"]})
-    p = request.url.params
+    p = httpx.QueryParams(request.content.decode()) if request.method == "POST" else request.url.params
     user = p.get("u", "admin")
     salt = p.get("s", "")
     password = nd_users.get(user)
@@ -364,21 +369,28 @@ def nd(request):
                 }
                 for i in range(1, 17)
             ] + [
-                {"id": pid, "name": label, "owner": owner, "songCount": len(saved_playlists[pid])}
-                for pid, label, owner in (
-                    ("save-a", "Для дороги", "listener"),
-                    ("save-b", "На вечер", "listener"),
-                    ("save-other", "Чужой сборник", "editor"),
-                )
+                {"id": pid, "name": playlist_labels[pid], "owner": playlist_owners[pid], "songCount": len(rows)}
+                for pid, rows in saved_playlists.items()
             ]
         }
+    elif ep == "createPlaylist":
+        pid = p.get("playlistId") or uuid.uuid4().hex
+        playlist_owners.setdefault(pid, user)
+        playlist_labels.setdefault(pid, p.get("name", ""))
+        rows = [song for id_ in p.get_list("songId") for song in songs if song["id"] == id_]
+        saved_playlists[pid] = rows
+        body["playlist"] = {"id": pid, "name": playlist_labels[pid], "owner": playlist_owners[pid],
+                            "songCount": len(rows), "entry": rows}
     elif ep == "getPlaylist" and p.get("id") in saved_playlists:
         pid = p["id"]
         rows = saved_playlists[pid]
-        body["playlist"] = {"id": pid, "owner": "listener" if pid != "save-other" else "editor",
+        body["playlist"] = {"id": pid, "owner": playlist_owners[pid], "name": playlist_labels[pid],
                             "songCount": len(rows), "entry": rows}
     elif ep == "updatePlaylist" and p.get("playlistId") in saved_playlists:
-        rows = saved_playlists[p["playlistId"]]
+        pid = p["playlistId"]
+        rows = saved_playlists[pid]
+        if "name" in p:
+            playlist_labels[pid] = p["name"]
         for index in sorted(map(int, p.get_list("songIndexToRemove")), reverse=True):
             del rows[index]
         rows.extend(song for id_ in p.get_list("songIdToAdd") for song in songs if song["id"] == id_)
